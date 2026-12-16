@@ -21,18 +21,17 @@ def main():
     src = sys.argv[1]
     if not os.path.isfile(os.path.join(src, "build-system", "Make", "Make.py")):
         sys.exit("not a Telegram-iOS checkout: " + src)
-    # Пробная сборка без подписи (RADI_UNSIGNED=1): тестовые профили Telegram просрочены.
-    if os.environ.get("RADI_UNSIGNED") == "1":
-        make = os.path.join(src, "build-system", "Make", "Make.py")
-        text = open(make, encoding="utf-8").read()
-        anchor = "    bazel_command_line.set_configuration(arguments.configuration)\n    if arguments.embedWatchApp:"
+    # Пробная сборка с тестовой подписью Telegram (RADI_FAKE_SIGN=1): её профили просрочены —
+    # отключаем проверку срока в rules_apple. Для настоящей подписи (TestFlight) не используется.
+    if os.environ.get("RADI_FAKE_SIGN") == "1":
+        tool = os.path.join(src, "build-system", "bazel-rules", "rules_apple", "tools", "plisttool", "plisttool.py")
+        text = open(tool, encoding="utf-8").read()
+        anchor = "    if expire and expire < datetime.datetime.now():"
         if text.count(anchor) != 1:
-            sys.exit("Make.py: anchor not found (upstream changed?)")
-        text = text.replace(anchor, "    bazel_command_line.set_configuration(arguments.configuration)\n"
-                            "    bazel_command_line.set_disable_provisioning_profiles()\n"
-                            "    if arguments.embedWatchApp:")
-        open(make, "w", encoding="utf-8").write(text)
-        print("RADI: unsigned build (provisioning profiles disabled)")
+            sys.exit("plisttool.py: anchor not found (upstream changed?)")
+        text = text.replace(anchor, "    if False and expire and expire < datetime.datetime.now():")
+        open(tool, "w", encoding="utf-8").write(text)
+        print("RADI: fake-signing test build (profile expiry check disabled)")
     print("RADI iOS patches: stage 1")
 
 

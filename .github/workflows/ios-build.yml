@@ -58,10 +58,10 @@ jobs:
 
       - name: Apply RADI patches.
         env:
-          RADI_UNSIGNED: "1"
+          RADI_FAKE_SIGN: "1"
         run: python3 "$GITHUB_WORKSPACE/radi/ios/apply_ios.py" "$SRC"
 
-      - name: Build (unsigned test build).
+      - name: Build (test build, fake signing).
         run: |
           set -x
           cd "$SRC"

@@ -57,6 +57,8 @@ jobs:
           xcodebuild -version
 
       - name: Apply RADI patches.
+        env:
+          RADI_UNSIGNED: "1"
         run: python3 "$GITHUB_WORKSPACE/radi/ios/apply_ios.py" "$SRC"
 
       - name: Build (unsigned test build).
@@ -78,7 +80,8 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/out"
           cd "$SRC"
-          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do cp "$f" "$GITHUB_WORKSPACE/out/RadiChat.ipa"; done
+          F=$(ls bazel-bin/Telegram/Telegram.ipa bazel-out/*/bin/Telegram/Telegram.ipa 2>/dev/null | head -1)
+          cp "$F" "$GITHUB_WORKSPACE/out/RadiChat.ipa"
           ls -la "$GITHUB_WORKSPACE/out"
 
       - uses: actions/upload-artifact@v4

@@ -21,7 +21,19 @@ def main():
     src = sys.argv[1]
     if not os.path.isfile(os.path.join(src, "build-system", "Make", "Make.py")):
         sys.exit("not a Telegram-iOS checkout: " + src)
-    print("RADI iOS patches: stage 1 (no changes)")
+    # Пробная сборка без подписи (RADI_UNSIGNED=1): тестовые профили Telegram просрочены.
+    if os.environ.get("RADI_UNSIGNED") == "1":
+        make = os.path.join(src, "build-system", "Make", "Make.py")
+        text = open(make, encoding="utf-8").read()
+        anchor = "    bazel_command_line.set_configuration(arguments.configuration)\n    if arguments.embedWatchApp:"
+        if text.count(anchor) != 1:
+            sys.exit("Make.py: anchor not found (upstream changed?)")
+        text = text.replace(anchor, "    bazel_command_line.set_configuration(arguments.configuration)\n"
+                            "    bazel_command_line.set_disable_provisioning_profiles()\n"
+                            "    if arguments.embedWatchApp:")
+        open(make, "w", encoding="utf-8").write(text)
+        print("RADI: unsigned build (provisioning profiles disabled)")
+    print("RADI iOS patches: stage 1")
 
 
 if __name__ == "__main__":

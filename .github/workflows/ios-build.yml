@@ -1,0 +1,88 @@
+name: Build RADI Chat (iPhone)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios-build.yml']
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 355
+    env:
+      SRC: /Users/Shared/telegram-ios
+
+    steps:
+      - name: Runner info.
+        run: |
+          sw_vers
+          sysctl -n hw.ncpu hw.memsize
+          df -h /
+          ls -d /Applications/Xcode*.app
+
+      - name: Checkout RADI (patch scripts).
+        uses: actions/checkout@v4
+        with:
+          path: radi
+
+      - name: Clone Telegram-iOS (pinned commit).
+        run: |
+          UP=$(cat "$GITHUB_WORKSPACE/radi/ios/UPSTREAM")
+          sudo mkdir -p /Users/Shared
+          sudo chown "$USER" /Users/Shared
+          git clone -q https://github.com/TelegramMessenger/Telegram-iOS.git "$SRC"
+          cd "$SRC"
+          git checkout -q "$UP"
+          git submodule update --init --recursive --depth 1 --jobs 8
+          du -sh . | tail -1
+
+      - name: Select Xcode.
+        run: |
+          WANT=$(python3 -c 'import json;print(json.load(open("'"$SRC"'/versions.json"))["xcode"])')
+          echo "versions.json wants Xcode $WANT"
+          if [ -d "/Applications/Xcode_$WANT.app" ]; then
+            X="/Applications/Xcode_$WANT.app"
+            echo "XCODE_OVERRIDE=" >> $GITHUB_ENV
+          else
+            X=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+            echo "Xcode $WANT not found, using $X"
+            echo "XCODE_OVERRIDE=--overrideXcodeVersion" >> $GITHUB_ENV
+          fi
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+
+      - name: Apply RADI patches.
+        run: python3 "$GITHUB_WORKSPACE/radi/ios/apply_ios.py" "$SRC"
+
+      - name: Build (unsigned test build).
+        run: |
+          set -x
+          cd "$SRC"
+          BUILD_NUMBER=$(( $(git rev-list --count HEAD 2>/dev/null || echo 1) + $(cat build_number_offset) ))
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot=/private/var/tmp/_bazel_radi \
+            $XCODE_OVERRIDE \
+            build \
+            --configurationPath=build-system/appstore-configuration.json \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER"
+
+      - name: Collect .ipa.
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cd "$SRC"
+          for f in bazel-out/applebin_ios-ios_arm*-opt-ST-*/bin/Telegram/Telegram.ipa; do cp "$f" "$GITHUB_WORKSPACE/out/RadiChat.ipa"; done
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RADI-Chat-iOS-unsigned
+          path: out/*.ipa
+          retention-days: 30

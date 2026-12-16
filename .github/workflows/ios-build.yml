@@ -84,9 +84,18 @@ jobs:
       - name: Signing (certificate + App Store profile).
         run: |
           "$RUNNER_TEMP/venv/bin/python" "$GITHUB_WORKSPACE/radi/ios/asc.py" prepare "$RUNNER_TEMP/codesign"
-          cd "$SRC"
-          python3 build-system/Make/ImportCertificates.py --path "$RUNNER_TEMP/codesign/certs"
-          security find-identity -v -p codesigning | grep -c "Distribution" || true
+          # своя связка ключей (как ImportCertificates.py у Telegram, но .p12 с паролем)
+          KC=temp.keychain; KP=secret
+          security delete-keychain $KC 2>/dev/null || true
+          security create-keychain -p $KP $KC
+          security list-keychains -d user -s $KC $(security list-keychains -d user | tr -d '"')
+          security set-keychain-settings $KC
+          security unlock-keychain -p $KP $KC
+          security import "$RUNNER_TEMP/codesign/certs/Distribution.p12" -k $KC -P radi-ci -T /usr/bin/codesign -T /usr/bin/security
+          security import "$SRC/build-system/AppleWWDRCAG3.cer" -k $KC -T /usr/bin/codesign || true
+          security set-key-partition-list -S apple-tool:,apple: -k $KP $KC > /dev/null
+          rm -f "$RUNNER_TEMP/codesign/certs/Distribution.p12"
+          security find-identity -v -p codesigning $KC
 
       - name: Build.
         run: |

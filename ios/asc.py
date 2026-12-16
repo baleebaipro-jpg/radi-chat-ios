@@ -4,7 +4,7 @@
   asc.py prepare <out_dir>   — удаляет сертификаты/профили прошлых сборок (по имени профиля
                                «RADI Chat CI <cert id>»), создаёт новый сертификат Apple Distribution
                                и профиль App Store для uz.radi.chat:
-                               <out_dir>/certs/Distribution.p12 (без пароля), <out_dir>/profiles/Telegram.mobileprovision.
+                               <out_dir>/certs/Distribution.p12 (пароль radi-ci), <out_dir>/profiles/Telegram.mobileprovision.
   Сертификат текущей сборки не отзывается сразу: Apple ещё обрабатывает загруженную сборку —
   его уберёт следующая сборка.
 
@@ -26,6 +26,7 @@ import jwt  # PyJWT (+ cryptography)
 API = "https://api.appstoreconnect.apple.com/v1"
 BUNDLE_ID = "uz.radi.chat"
 PROFILE_PREFIX = "RADI Chat CI "
+P12_PASSWORD = "radi-ci"
 
 
 def token():
@@ -93,9 +94,10 @@ def prepare(out_dir):
     with open(cer, "wb") as f:
         f.write(base64.b64decode(cert["attributes"]["certificateContent"]))
     sh("/usr/bin/openssl", "x509", "-inform", "DER", "-in", cer, "-out", crt_pem)
-    # LibreSSL (/usr/bin/openssl на macOS) делает .p12, который понимает `security import`; пароль пустой.
+    # LibreSSL (/usr/bin/openssl на macOS) делает .p12, который понимает `security import`.
+    # Пустой пароль macOS не принимает — временный пароль P12_PASSWORD (файл живёт только в сборке).
     sh("/usr/bin/openssl", "pkcs12", "-export", "-inkey", key_pem, "-in", crt_pem,
-       "-out", out_dir + "/certs/Distribution.p12", "-passout", "pass:")
+       "-out", out_dir + "/certs/Distribution.p12", "-passout", "pass:" + P12_PASSWORD)
 
     run = os.environ.get("GITHUB_RUN_NUMBER", "0")
     prof = call("POST", "/profiles", {"data": {

@@ -14,6 +14,7 @@
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ BUNDLE_ID = "uz.radi.chat"
 APP_NAME = "RADI Chat"
 APPSTORE_ID = "6848164875"      # App Store Connect → RADI Chat (Apple ID приложения)
 URL_SCHEME = "radichat"
+HERE = Path(__file__).resolve().parent
 
 
 def die(msg):
@@ -110,6 +112,100 @@ def main():
         if strings.parent.name in ("en.lproj", "ru.lproj"):
             t = t.replace("Telegram", APP_NAME)
         strings.write_text(t, encoding="utf-8")
+
+    # 5. Иконка RADI (белый конверт «RADI» на чёрном) вместо самолётика Telegram.
+    icon_dir = src / "Telegram/Telegram-iOS/Telegram.icon"
+    shutil.copyfile(HERE / "brand/radi-glyph.png", icon_dir / "Assets/radi.png")
+    edit(icon_dir / "icon.json", [
+        ('"image-name" : "Plane.svg"', '"image-name" : "radi.png"'),
+        ('"display-p3:0.21569,0.68627,0.89020,1.00000"', '"srgb:0.12000,0.12000,0.12000,1.00000"'),
+        ('"srgb:0.11373,0.57647,0.82353,1.00000"', '"srgb:0.00000,0.00000,0.00000,1.00000"'),
+        ('"automatic-gradient" : "srgb:0.00000,0.47843,1.00000,1.00000"', '"automatic-gradient" : "srgb:0.00000,0.00000,0.00000,1.00000"'),
+    ])
+
+    # 6. Свой код RADI (Swift) — в модули Telegram.
+    sub = src / "submodules"
+    for rel, dest in (("TelegramCore/RadiGuard.swift", "TelegramCore/Sources/RadiGuard.swift"),
+                      ("TelegramUI/RadiToast.swift", "TelegramUI/Sources/RadiToast.swift"),
+                      ("AuthorizationUI/RadiKeyLogin.swift", "AuthorizationUI/Sources/RadiKeyLogin.swift")):
+        shutil.copyfile(HERE / "swift" / rel, sub / dest)
+
+    # 6a. Запрещённые запросы не уходят на сервер Telegram (удаление, выход, смена номера, профиль…).
+    edit(sub / "TelegramCore/Sources/Network/Network.swift", [(
+        "        let requestService = self.requestService\n"
+        "        return Signal { [requestService] subscriber in\n",
+        "        if RadiGuard.isForbidden(data.0.name) {  // RADI\n"
+        "            RadiGuard.denied()\n"
+        "            return .fail(MTRpcError(errorCode: 403, errorDescription: \"RADI_FORBIDDEN\"))\n"
+        "        }\n"
+        "        let requestService = self.requestService\n"
+        "        return Signal { [requestService] subscriber in\n")], count=2)
+
+    # 6b. Удаление сообщений / очистка / удаление чатов — не выполняются и на телефоне.
+    deny_void = "            RadiGuard.denied()\n            return .complete()\n"
+    edit(sub / "TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift", [
+        ("        public func deleteMessagesInteractively(messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {\n",
+         "        public func deleteMessagesInteractively(messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {\n"
+         "        if RadiGuard.hasServerMessages(messageIds) {  // RADI\n" + deny_void + "        }\n"),
+        ("        public func clearHistoryInteractively(peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {\n",
+         "        public func clearHistoryInteractively(peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {\n"
+         "        if type != .scheduledMessages {  // RADI\n" + deny_void + "        }\n"),
+        ("        public func clearAuthorHistory(peerId: PeerId, memberId: PeerId) -> Signal<Void, NoError> {\n",
+         "        public func clearAuthorHistory(peerId: PeerId, memberId: PeerId) -> Signal<Void, NoError> {\n"
+         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+        ("        public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {\n",
+         "        public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {\n"
+         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+        ("        public func deleteAllMessagesWithForwardAuthor(peerId: EnginePeer.Id, forwardAuthorId: EnginePeer.Id, namespace: MessageId.Namespace) -> Signal<Never, NoError> {\n",
+         "        public func deleteAllMessagesWithForwardAuthor(peerId: EnginePeer.Id, forwardAuthorId: EnginePeer.Id, namespace: MessageId.Namespace) -> Signal<Never, NoError> {\n"
+         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+    ])
+    edit(sub / "TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift", [
+        ("        public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {\n",
+         "        public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {\n"
+         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+        ("        public func removePeerChats(peerIds: [PeerId], deleteGloballyIfPossible: Bool = false) -> Signal<Never, NoError> {\n",
+         "        public func removePeerChats(peerIds: [PeerId], deleteGloballyIfPossible: Bool = false) -> Signal<Never, NoError> {\n"
+         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+    ])
+
+    # 6c. Выход из аккаунта: пользователем — запрещён (RadiGuard.swift); по решению сервера — как раньше.
+    edit(sub / "TelegramCore/Sources/Account/AccountManager.swift", [
+        ("public func logoutFromAccount(id: AccountRecordId,", "public func radiForcedLogoutFromAccount(id: AccountRecordId,")])
+    edit(sub / "TelegramUI/Sources/ApplicationContext.swift", [
+        ("logoutFromAccount(id: accountId, accountManager: accountManager, alreadyLoggedOutRemotely: false)",
+         "radiForcedLogoutFromAccount(id: accountId, accountManager: accountManager, alreadyLoggedOutRemotely: false)"),
+        ("logoutFromAccount(id: strongSelf.context.account.id, accountManager: strongSelf.context.sharedContext.accountManager, alreadyLoggedOutRemotely: false)",
+         "radiForcedLogoutFromAccount(id: strongSelf.context.account.id, accountManager: strongSelf.context.sharedContext.accountManager, alreadyLoggedOutRemotely: false)"),
+    ])
+    edit(sub / "TelegramUI/Sources/AppDelegate.swift", [
+        ("        testIsLaunched = true\n", "        testIsLaunched = true\n        RadiToast.install()  // RADI\n")])
+
+    # 6d. Вход сотрудника по ключу / логину менеджера (экран RADI поверх экрана номера).
+    edit(sub / "AuthorizationUI/Sources/AuthorizationSequencePhoneEntryControllerNode.swift", [
+        ("    private var qrNode: ASImageNode?\n",
+         "    private var qrNode: ASImageNode?\n    let radiLogin = RadiKeyLogin()\n"),
+        ("    private func refreshQrToken() {\n", "    func refreshQrToken() {\n"),
+        ("            case let .displayToken(token):\n                var tokenString = token.value.base64EncodedString()\n",
+         "            case let .displayToken(token):\n"
+         "                if strongSelf.radiLogin.onToken(token.value) {\n                    return\n                }\n"
+         "                var tokenString = token.value.base64EncodedString()\n"),
+        ("            case .loggedIn, .passwordRequested:\n                strongSelf.exportTokenDisposable.set(nil)\n",
+         "            case .loggedIn:\n"
+         "                strongSelf.exportTokenDisposable.set(nil)\n"
+         "                strongSelf.radiLogin.onLoggedIn()\n"
+         "            case let .passwordRequested(passwordAccount):\n"
+         "                strongSelf.exportTokenDisposable.set(nil)\n"
+         "                strongSelf.radiLogin.onPasswordRequested(account: passwordAccount, accountManager: strongSelf.sharedContext.accountManager)\n"),
+        ("        self.titleNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.debugTap(_:))))\n",
+         "        self.titleNode.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.debugTap(_:))))\n"
+         "        self.radiLogin.attach(node: self)\n"),
+        ("    func activateInput() {\n",
+         "    func activateInput() {\n        if self.radiLogin.isShown {\n            return\n        }\n"),
+        ("    func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {\n",
+         "    func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {\n"
+         "        self.radiLogin.bringToFront()\n"),
+    ])
 
     print("RADI iOS patches: applied")
 

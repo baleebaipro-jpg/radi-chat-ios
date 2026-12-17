@@ -6,26 +6,44 @@ import TelegramCore
 
 public final class RadiToast {
     private static var lastShown: Double = 0.0
+    private static var lastText = ""
+    private static var screenshotObserver: NSObjectProtocol?
 
     public static func install() {
         RadiGuard.onDenied = {
-            RadiToast.show()
+            let lang = Locale.preferredLanguages.first ?? "ru"
+            if RadiToast.show(lang.hasPrefix("uz") ? "🚫 RADI Chat: bu amal taqiqlangan" : "🚫 RADI Chat: это действие запрещено") {
+                RadiServer.violation("other", peer: 0, detail: "iOS")
+            }
         }
+        RadiGuard.onMessage = { text in
+            let _ = RadiToast.show(text)
+        }
+        // Скриншоты: экран и так защищён (снимок выходит чёрным), руководителю — запись в журнал.
+        RadiToast.screenshotObserver = NotificationCenter.default.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main, using: { _ in
+            let _ = RadiToast.show("📸 Скриншоты в RADI Chat запрещены\nRADI Chat'da skrinshot taqiqlangan")
+            RadiServer.violation("screenshot", peer: 0, detail: "iOS")
+        })
+        RadiServer.start()
     }
 
-    static func show() {
+    public static var keyWindow: UIWindow? {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        return windows.first(where: { $0.isKeyWindow }) ?? windows.first
+    }
+
+    /// true — сообщение показано (одинаковые подряд не чаще раза в 2 секунды).
+    static func show(_ text: String) -> Bool {
         let now = CFAbsoluteTimeGetCurrent()
-        if now - RadiToast.lastShown < 2.0 {
-            return
+        if now - RadiToast.lastShown < 2.0 && text == RadiToast.lastText {
+            return false
         }
         RadiToast.lastShown = now
+        RadiToast.lastText = text
 
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
-        guard let window = windows.first(where: { $0.isKeyWindow }) ?? windows.first else {
-            return
+        guard let window = RadiToast.keyWindow else {
+            return false
         }
-        let lang = Locale.preferredLanguages.first ?? "ru"
-        let text = lang.hasPrefix("uz") ? "🚫 RADI Chat: bu amal taqiqlangan" : "🚫 RADI Chat: это действие запрещено"
 
         let label = UILabel()
         label.text = text
@@ -54,5 +72,6 @@ public final class RadiToast {
                 label.removeFromSuperview()
             })
         })
+        return true
     }
 }

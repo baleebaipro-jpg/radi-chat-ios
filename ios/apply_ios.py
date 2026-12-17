@@ -127,7 +127,10 @@ def main():
     sub = src / "submodules"
     for rel, dest in (("TelegramCore/RadiGuard.swift", "TelegramCore/Sources/RadiGuard.swift"),
                       ("TelegramUI/RadiToast.swift", "TelegramUI/Sources/RadiToast.swift"),
-                      ("AuthorizationUI/RadiKeyLogin.swift", "AuthorizationUI/Sources/RadiKeyLogin.swift")):
+                      ("AuthorizationUI/RadiKeyLogin.swift", "AuthorizationUI/Sources/RadiKeyLogin.swift"),
+                      ("TelegramCore/RadiServer.swift", "TelegramCore/Sources/RadiServer.swift"),
+                      ("TelegramUI/RadiChatButtons.swift", "TelegramUI/Sources/RadiChatButtons.swift"),
+                      ("ChatListUI/RadiFunnelBar.swift", "ChatListUI/Sources/RadiFunnelBar.swift")):
         shutil.copyfile(HERE / "swift" / rel, sub / dest)
 
     # 6a. Запрещённые запросы не уходят на сервер Telegram (удаление, выход, смена номера, профиль…).
@@ -206,6 +209,98 @@ def main():
          "    func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {\n"
          "        self.radiLogin.bringToFront()\n"),
     ])
+
+    # 7. Запрет скриншотов и записи экрана: весь экран приложения защищён (снимок выходит чёрным).
+    edit(sub / "TelegramUI/Sources/AppDelegate.swift", [
+        ("        hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)\n",
+         "        hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)\n"
+         "        setLayerDisableScreenshots(hostView.containerView.layer, true)  // RADI\n")])
+
+    # 8. Исчезающие сообщения.
+    # 8a. Таймер автоудаления в чате включить нельзя (выключить — можно).
+    edit(sub / "TelegramCore/Sources/TelegramEngine/Messages/DeleteMessages.swift", [
+        ("func _internal_setChatMessageAutoremoveTimeoutInteractively(account: Account, peerId: PeerId, timeout: Int32?) -> Signal<Never, SetChatMessageAutoremoveTimeoutError> {\n",
+         "func _internal_setChatMessageAutoremoveTimeoutInteractively(account: Account, peerId: PeerId, timeout: Int32?) -> Signal<Never, SetChatMessageAutoremoveTimeoutError> {\n"
+         "    if timeout != nil, RadiGuard.denyAlways() {  // RADI\n        return .fail(.generic)\n    }\n")])
+    # 8b. Исчезающее фото / видео от менеджера уходит обычным (таймер снимается).
+    edit(sub / "TelegramCore/Sources/PendingMessages/EnqueueMessage.swift", [
+        ("            } else {\n                attributes.append(AutoclearTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: nil))\n            }\n",
+         "            } else if !RadiGuard.dropMediaTimer() {  // RADI\n                attributes.append(AutoclearTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: nil))\n            }\n")])
+    # 8c. Исчезающее от клиента и автоудаление чата: на телефоне не исчезает.
+    store = sub / "TelegramCore/Sources/ApiUtils/StoreMessage_Telegram.swift"
+    edit(store, [
+        ("                    if let expirationTimer, expirationTimer > 0 {\n",
+         "                    if let expirationTimer, expirationTimer > 0, !RadiGuard.keepDisappearing() {  // RADI\n"),
+        ("                        if let expirationTimer = expirationTimer, expirationTimer > 0 {\n",
+         "                        if let expirationTimer = expirationTimer, expirationTimer > 0, !RadiGuard.keepDisappearing() {  // RADI\n")])
+    edit(store, [
+        ("                if let ttlPeriod = ttlPeriod {\n                    attributes.append(AutoremoveTimeoutMessageAttribute(timeout: ttlPeriod, countdownBeginTime: date))\n",
+         "                if let ttlPeriod = ttlPeriod, !RadiGuard.keepDisappearing() {  // RADI\n                    attributes.append(AutoremoveTimeoutMessageAttribute(timeout: ttlPeriod, countdownBeginTime: date))\n")],
+        count=2)
+
+    # 9. Архив удалённого: что удалил собеседник, остаётся на телефоне с пометкой 🗑 у времени.
+    edit(sub / "TelegramCore/Sources/State/AccountStateManagementUtils.swift", [
+        ("            case let .DeleteMessagesWithGlobalIds(ids):\n",
+         "            case let .DeleteMessagesWithGlobalIds(ids):\n"
+         "                if RadiArchive.keepGlobal(ids) {  // RADI\n                    break\n                }\n"),
+        ("            case let .DeleteMessages(ids):\n",
+         "            case let .DeleteMessages(radiAllIds):\n"
+         "                let ids = RadiArchive.filterDeletes(radiAllIds)  // RADI\n")])
+    status = sub / "TelegramUI/Components/Chat/ChatMessageDateAndStatusNode/Sources/StringForMessageTimestampStatus.swift"
+    edit(status, [("public func stringForMessageTimestampStatus(\n", "func radiOrigStringForMessageTimestampStatus(\n")])
+    status.write_text(status.read_text(encoding="utf-8") + """
+// RADI: сообщение, удалённое собеседником, помечается 🗑 рядом со временем.
+public func stringForMessageTimestampStatus(
+    context: AccountContext,
+    message: EngineMessage,
+    dateTimeFormat: PresentationDateTimeFormat,
+    nameDisplayOrder: PresentationPersonNameOrder,
+    strings: PresentationStrings,
+    format: MessageTimestampStatusFormat = .regular,
+    associatedData: ChatMessageItemAssociatedData,
+    ignoreAuthor: Bool = false
+) -> String {
+    let value = radiOrigStringForMessageTimestampStatus(context: context, message: message, dateTimeFormat: dateTimeFormat, nameDisplayOrder: nameDisplayOrder, strings: strings, format: format, associatedData: associatedData, ignoreAuthor: ignoreAuthor)
+    if RadiArchive.isDeleted(message.id) {
+        return "🗑 " + value
+    }
+    return value
+}
+""", encoding="utf-8")
+
+    # 10. Закрепление чатов за сотрудниками и воронки.
+    # 10a. Список чатов: только свои (и свободные, если разрешено) и только выбранной воронки.
+    edit(sub / "ChatListUI/Sources/Node/ChatListNodeEntries.swift", [
+        ("        if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {\n            continue loop\n        }\n",
+         "        if let peerId = peerId, state.pendingRemovalItemIds.contains(ChatListNodeState.ItemId(peerId: peerId, threadId: threadId)) {\n            continue loop\n        }\n"
+         "        if let peerId = peerId, threadId == nil, !RadiAssign.visibleInList(peerId, peer: entry.renderedPeer.peer, accountPeerId: accountPeerId, byFunnel: isMainTab) {  // RADI\n            continue loop\n        }\n")])
+    edit(sub / "ChatListUI/Sources/Node/ChatListNode.swift", [
+        ("        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n            hideArchivedFolderByDefault,\n",
+         "        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n"
+         "            combineLatest(hideArchivedFolderByDefault, RadiAssign.versionSignal()) |> map { value, _ in value },  // RADI\n")])
+    # 10b. Панель воронок внизу главного списка чатов.
+    edit(sub / "ChatListUI/Sources/ChatListController.swift", [
+        ("        self.validLayout = layout\n        \n        self.updateLayout(layout: layout, transition: transition)\n",
+         "        self.validLayout = layout\n        \n        self.updateLayout(layout: layout, transition: transition)\n"
+         "        RadiFunnelBar.update(controller: self, layout: layout, show: self.location == .chatList(groupId: .root))  // RADI\n")])
+    # 10c. Чужой / не назначенный чат не открывается.
+    edit(sub / "TelegramUI/Sources/NavigateToChatController.swift", [
+        ("public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {\n",
+         "public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {\n"
+         "    if case let .peer(radiPeer) = params.chatLocation, !RadiAssign.canOpen(radiPeer.id, peer: radiPeer, accountPeerId: params.context.account.peerId) {  // RADI\n"
+         "        return\n    }\n")])
+    # 10d. Отправка: в чужой чат нельзя; свободный в режиме «кто первый» закрепляется за мной.
+    edit(sub / "TelegramCore/Sources/PendingMessages/EnqueueMessage.swift", [
+        ("public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {\n",
+         "public func enqueueMessages(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {\n"
+         "    if RadiAssign.blockSend(peerId, accountPeerId: account.peerId) {  // RADI\n"
+         "        return .single(messages.map { _ -> MessageId? in nil })\n    }\n")])
+
+    # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку.
+    edit(sub / "TelegramUI/Sources/ChatController.swift", [
+        ("        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n",
+         "        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n"
+         "        RadiChatButtons.update(controller: self, peer: self.presentationInterfaceState.renderedPeer?.peer, accountPeerId: self.context.account.peerId, layout: layout, top: self.navigationLayout(layout: layout).navigationFrame.maxY, preview: self.isPreviewingMode)  // RADI\n")])
 
     print("RADI iOS patches: applied")
 

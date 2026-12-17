@@ -14,6 +14,8 @@ import MtProtoKit
 public final class RadiGuard {
     /// Показ сообщения «запрещено» (ставит приложение, TelegramUI/RadiToast.swift).
     public static var onDenied: (() -> Void)?
+    /// Показ любого короткого сообщения (закрепление чатов, воронки).
+    public static var onMessage: ((String) -> Void)?
 
     static let forbiddenFunctions: Set<String> = [
         // удаление сообщений, истории, чатов; автоудаление
@@ -32,6 +34,7 @@ public final class RadiGuard {
         "messages.setDefaultHistoryTTL",
         "messages.deletePhoneCallHistory",
         "messages.discardEncryption",
+        "messages.requestEncryption",
         // выход, сеансы, удаление аккаунта, смена номера, пароль 2FA
         "auth.logOut",
         "auth.resetAuthorizations",
@@ -75,6 +78,23 @@ public final class RadiGuard {
         DispatchQueue.main.async {
             RadiGuard.onDenied?()
         }
+    }
+
+    public static func toast(_ text: String) {
+        DispatchQueue.main.async {
+            RadiGuard.onMessage?(text)
+        }
+    }
+
+    /// Исчезающее фото / видео от менеджера: таймер снимается, сообщение уходит обычным.
+    static func dropMediaTimer() -> Bool {
+        RadiGuard.denied()
+        return RadiGuard.forbiddenFunctions.count > 0
+    }
+
+    /// Исчезающее от клиента не исчезает с телефона (таймер не ставится).
+    static func keepDisappearing() -> Bool {
+        return RadiArchive.enabled
     }
 
     /// Среди удаляемых есть сообщения с сервера (не отложенные, не быстрые ответы, не неотправленные).

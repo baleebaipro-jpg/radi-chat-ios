@@ -10,7 +10,7 @@ import SwiftSignalKit
 
 public final class RadiServer {
     public static let base = "https://staff-bot-production-7a47ab13.up.railway.app"
-    private static var timer: Timer?
+    private static var timer: Foundation.Timer?
 
     /// Токен телефона (сохраняется при входе по ключу или логину). Пусто — вход руководителя по номеру.
     public static var token: String {
@@ -50,7 +50,7 @@ public final class RadiServer {
             return
         }
         RadiServer.sync()
-        RadiServer.timer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true, block: { _ in
+        RadiServer.timer = Foundation.Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true, block: { _ in
             RadiServer.sync()
         })
     }

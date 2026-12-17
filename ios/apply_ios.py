@@ -276,8 +276,10 @@ public func stringForMessageTimestampStatus(
          "        if let peerId = peerId, threadId == nil, !RadiAssign.visibleInList(peerId, peer: entry.renderedPeer.peer, accountPeerId: accountPeerId, byFunnel: isMainTab) {  // RADI\n            continue loop\n        }\n")])
     edit(sub / "ChatListUI/Sources/Node/ChatListNode.swift", [
         ("        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n            hideArchivedFolderByDefault,\n",
+         "        let radiHideArchived: Signal<Bool, NoError> = combineLatest(hideArchivedFolderByDefault, RadiAssign.versionSignal())  // RADI\n"
+         "        |> map { value, _ -> Bool in\n            return value\n        }\n"
          "        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n"
-         "            combineLatest(hideArchivedFolderByDefault, RadiAssign.versionSignal()) |> map { value, _ in value },  // RADI\n")])
+         "            radiHideArchived,\n")])
     # 10b. Панель воронок внизу главного списка чатов.
     edit(sub / "ChatListUI/Sources/ChatListController.swift", [
         ("        self.validLayout = layout\n        \n        self.updateLayout(layout: layout, transition: transition)\n",

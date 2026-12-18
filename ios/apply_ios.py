@@ -130,7 +130,7 @@ def main():
                       ("AuthorizationUI/RadiKeyLogin.swift", "AuthorizationUI/Sources/RadiKeyLogin.swift"),
                       ("TelegramCore/RadiServer.swift", "TelegramCore/Sources/RadiServer.swift"),
                       ("TelegramUI/RadiChatButtons.swift", "TelegramUI/Sources/RadiChatButtons.swift"),
-                      ("ChatListUI/RadiFunnelBar.swift", "ChatListUI/Sources/RadiFunnelBar.swift")):
+                      ("ChatListUI/RadiChatList.swift", "ChatListUI/Sources/RadiChatList.swift")):
         shutil.copyfile(HERE / "swift" / rel, sub / dest)
 
     # 6a. Запрещённые запросы не уходят на сервер Telegram (удаление, выход, смена номера, профиль…).
@@ -166,10 +166,10 @@ def main():
     edit(sub / "TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift", [
         ("        public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {\n",
          "        public func removePeerChat(peerId: PeerId, reportChatSpam: Bool, deleteGloballyIfPossible: Bool = false) -> Signal<Void, NoError> {\n"
-         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+         "        if RadiAssign.denyChatDelete() {  // RADI\n            return .complete()\n        }\n"),
         ("        public func removePeerChats(peerIds: [PeerId], deleteGloballyIfPossible: Bool = false) -> Signal<Never, NoError> {\n",
          "        public func removePeerChats(peerIds: [PeerId], deleteGloballyIfPossible: Bool = false) -> Signal<Never, NoError> {\n"
-         "        if RadiGuard.denyAlways() {  // RADI\n" + deny_void + "        }\n"),
+         "        if RadiAssign.denyChatDelete() {  // RADI\n            return .complete()\n        }\n"),
     ])
 
     # 6c. Выход из аккаунта: пользователем — запрещён (RadiGuard.swift); по решению сервера — как раньше.
@@ -280,11 +280,128 @@ public func stringForMessageTimestampStatus(
          "        |> map { value, _ -> Bool in\n            return value\n        }\n"
          "        let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,\n"
          "            radiHideArchived,\n")])
-    # 10b. Панель воронок внизу главного списка чатов.
-    edit(sub / "ChatListUI/Sources/ChatListController.swift", [
+    # 10b. Воронка в заголовке списка чатов («Новые ▾», нажатие — выбор воронки).
+    clc = sub / "ChatListUI/Sources/ChatListController.swift"
+    edit(clc, [
         ("        self.validLayout = layout\n        \n        self.updateLayout(layout: layout, transition: transition)\n",
          "        self.validLayout = layout\n        \n        self.updateLayout(layout: layout, transition: transition)\n"
-         "        RadiFunnelBar.update(controller: self, layout: layout, show: self.location == .chatList(groupId: .root))  // RADI\n")])
+         "        RadiFunnelTitle.update(controller: self, layout: layout, show: self.location == .chatList(groupId: .root))  // RADI\n"),
+        ("                defaultTitle = presentationData.strings.DialogList_Title\n",
+         "                defaultTitle = RadiAssign.funnelTitle() ?? presentationData.strings.DialogList_Title  // RADI\n"),
+        ("                self.titleDisposable = combineLatest(queue: .mainQueue(),\n",
+         "                let radiStoryPostingAvailable: Signal<Bool, NoError> = combineLatest(storyPostingAvailable, RadiAssign.versionSignal())  // RADI\n"
+         "                |> map { value, _ -> Bool in\n                    return value\n                }\n"
+         "                self.titleDisposable = combineLatest(queue: .mainQueue(),\n"),
+        ("                    parentController.updatedPresentationData.1,\n                    storyPostingAvailable\n                ).startStrict(",
+         "                    parentController.updatedPresentationData.1,\n                    radiStoryPostingAvailable\n                ).startStrict("),
+    ])
+    # 10e. Удалить чат целиком — только если разрешено в кабинете (иначе «запрещено»).
+    edit(clc, [
+        ("    func deletePeerChat(peerId: PeerId, joined: Bool) {\n",
+         "    func deletePeerChat(peerId: PeerId, joined: Bool) {\n        if RadiAssign.denyChatDelete() {  // RADI\n            return\n        }\n"),
+        ("    private func schedulePeerChatRemoval(peer: EngineRenderedPeer, type: InteractiveMessagesDeletionType, deleteGloballyIfPossible: Bool, completion: @escaping () -> Void) {\n",
+         "    private func schedulePeerChatRemoval(peer: EngineRenderedPeer, type: InteractiveMessagesDeletionType, deleteGloballyIfPossible: Bool, completion: @escaping () -> Void) {\n"
+         "        if RadiAssign.denyChatDelete() {  // RADI\n            return\n        }\n"),
+    ])
+    # 10f. Свайп по чату: без «Удалить» / «Архив», если не разрешено.
+    edit(sub / "ChatListUI/Sources/Node/ChatListItem.swift", [
+        ("strongSelf.setRevealOptions((left: peerLeftRevealOptions, right: peerRevealOptions), enableAnimations:",
+         "strongSelf.setRevealOptions((left: radiFilterRevealOptions(peerLeftRevealOptions, deleteKey: RevealOptionKey.delete.rawValue, archiveKey: RevealOptionKey.archive.rawValue), "
+         "right: radiFilterRevealOptions(peerRevealOptions, deleteKey: RevealOptionKey.delete.rawValue, archiveKey: RevealOptionKey.archive.rawValue)), enableAnimations:"),
+    ])
+    # 10g. Этапы воронки — вкладками, как папки Telegram (у менеджера вместо папок Telegram; на сервер Telegram не уходят).
+    filt = sub / "TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift"
+    edit(filt, [
+        ("func _internal_updatedChatListFilters(postbox: Postbox, hiddenIds: Signal<Set<Int32>, NoError> = .single(Set())) -> Signal<[ChatListFilter], NoError> {\n",
+         "func radiOrigUpdatedChatListFilters(postbox: Postbox, hiddenIds: Signal<Set<Int32>, NoError>) -> Signal<[ChatListFilter], NoError> {\n"),
+        ("func _internal_updatedChatListFiltersInfo(postbox: Postbox) -> Signal<(filters: [ChatListFilter], synchronized: Bool), NoError> {\n",
+         "func radiOrigUpdatedChatListFiltersInfo(postbox: Postbox) -> Signal<(filters: [ChatListFilter], synchronized: Bool), NoError> {\n"),
+        ("func _internal_currentChatListFilters(postbox: Postbox) -> Signal<[ChatListFilter], NoError> {\n",
+         "func radiOrigCurrentChatListFilters(postbox: Postbox) -> Signal<[ChatListFilter], NoError> {\n"),
+        ("func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escaping ([ChatListFilter]) -> [ChatListFilter]) -> Signal<[ChatListFilter], NoError> {\n",
+         "func radiOrigUpdateChatListFiltersInteractively(postbox: Postbox, _ f: @escaping ([ChatListFilter]) -> [ChatListFilter]) -> Signal<[ChatListFilter], NoError> {\n"),
+        ("func _internal_updateChatListFiltersInteractively(transaction: Transaction, _ f: ([ChatListFilter]) -> [ChatListFilter]) {\n",
+         "func _internal_updateChatListFiltersInteractively(transaction: Transaction, _ f: ([ChatListFilter]) -> [ChatListFilter]) {\n"
+         "    if RadiAssign.managerMode() {  // RADI: этапы менеджера не сохраняются как папки Telegram\n        return\n    }\n"),
+    ])
+    filt.write_text(filt.read_text(encoding="utf-8") + """
+// RADI: у менеджера вместо папок Telegram — этапы выбранной воронки (RadiAssign.virtualFilters).
+func _internal_updatedChatListFilters(postbox: Postbox, hiddenIds: Signal<Set<Int32>, NoError> = .single(Set())) -> Signal<[ChatListFilter], NoError> {
+    return combineLatest(radiOrigUpdatedChatListFilters(postbox: postbox, hiddenIds: hiddenIds), RadiAssign.versionSignal())
+    |> map { filters, _ -> [ChatListFilter] in
+        return RadiAssign.virtualFilters() ?? filters
+    }
+    |> distinctUntilChanged
+}
+
+func _internal_updatedChatListFiltersInfo(postbox: Postbox) -> Signal<(filters: [ChatListFilter], synchronized: Bool), NoError> {
+    return combineLatest(radiOrigUpdatedChatListFiltersInfo(postbox: postbox), RadiAssign.versionSignal())
+    |> map { info, _ -> (filters: [ChatListFilter], synchronized: Bool) in
+        if let virtual = RadiAssign.virtualFilters() {
+            return (virtual, true)
+        }
+        return info
+    }
+    |> distinctUntilChanged(isEqual: { lhs, rhs -> Bool in
+        return lhs.filters == rhs.filters && lhs.synchronized == rhs.synchronized
+    })
+}
+
+func _internal_currentChatListFilters(postbox: Postbox) -> Signal<[ChatListFilter], NoError> {
+    return radiOrigCurrentChatListFilters(postbox: postbox)
+    |> map { filters -> [ChatListFilter] in
+        return RadiAssign.virtualFilters() ?? filters
+    }
+}
+
+func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escaping ([ChatListFilter]) -> [ChatListFilter]) -> Signal<[ChatListFilter], NoError> {
+    if let virtual = RadiAssign.virtualFilters() {
+        return .single(virtual)
+    }
+    return radiOrigUpdateChatListFiltersInteractively(postbox: postbox, f)
+}
+""", encoding="utf-8")
+    # 10h. Долгое нажатие на чат у менеджера: только «Закрепить» и этапы (RadiChatList.swift).
+    edit(sub / "ChatListUI/Sources/ChatContextMenus.swift", [
+        ("func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {\n",
+         "func radiOrigChatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {\n"),
+        ("        if case let .chatList(filter) = source, let chatFilter = filter {\n            location = .filter(chatFilter.id)\n",
+         "        if case let .chatList(filter) = source, let chatFilter = filter, !RadiAssign.managerMode() {  // RADI: закрепление — общее\n            location = .filter(chatFilter.id)\n"),
+    ])
+    # 10i. Поиск: клиенты других менеджеров скрыты (если не разрешено).
+    edit(sub / "ChatListUI/Sources/ChatListSearchListPaneNode.swift", [
+        ("                var peers: [EnginePeer] = []\n                if let entries = entriesAndFlags {\n",
+         "                if let radiEntries = entriesAndFlags {  // RADI\n                    entriesAndFlags = radiFilterSearchEntries(radiEntries)\n                }\n"
+         "                var peers: [EnginePeer] = []\n                if let entries = entriesAndFlags {\n"),
+    ])
+    # 10j. Контакты: клиенты других менеджеров скрыты (если не разрешено).
+    edit(sub / "ContactListUI/Sources/ContactListNode.swift", [
+        ("    interaction: ContactListNodeInteraction\n) -> [ContactListNodeEntry] {\n",
+         "    interaction: ContactListNodeInteraction\n) -> [ContactListNodeEntry] {\n"
+         "    let peers = peers.filter { item -> Bool in  // RADI\n"
+         "        if case let .peer(peer, _, _) = item {\n            return !RadiAssign.hiddenOther(peer.id)\n        }\n        return true\n    }\n"
+         "    let topPeers = topPeers.filter { !RadiAssign.hiddenOther($0.id) }\n"),
+    ])
+    # 10k. Папка «Архив» — только если разрешено.
+    edit(sub / "ChatListUI/Sources/Node/ChatListNodeEntries.swift", [
+        ("    var groupItems = view.groupItems\n    if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty {\n",
+         "    let radiArchive = RadiAssign.allowed(\"archive\")  // RADI\n"
+         "    var groupItems = radiArchive ? view.groupItems : []\n    if isMainTab && state.archiveStoryState != nil && groupItems.isEmpty && radiArchive {\n"),
+    ])
+    # 10l. Сторис — только если разрешено (иначе лента сторис пустая).
+    edit(sub / "TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift", [
+        ("        public func storySubscriptions(isHidden: Bool, tempKeepNewlyArchived: Bool = false) -> Signal<EngineStorySubscriptions, NoError> {\n",
+         "        public func storySubscriptions(isHidden: Bool, tempKeepNewlyArchived: Bool = false) -> Signal<EngineStorySubscriptions, NoError> {  // RADI\n"
+         "            let original = self.radiOrigStorySubscriptions(isHidden: isHidden, tempKeepNewlyArchived: tempKeepNewlyArchived)\n"
+         "            return RadiAssign.versionSignal()\n"
+         "            |> map { _ -> Bool in\n                return RadiAssign.allowed(\"stories\")\n            }\n"
+         "            |> distinctUntilChanged\n"
+         "            |> mapToSignal { allowed -> Signal<EngineStorySubscriptions, NoError> in\n"
+         "                if allowed {\n                    return original\n                }\n"
+         "                return .single(EngineStorySubscriptions(accountItem: nil, items: [], hasMoreToken: nil))\n"
+         "            }\n        }\n\n"
+         "        func radiOrigStorySubscriptions(isHidden: Bool, tempKeepNewlyArchived: Bool) -> Signal<EngineStorySubscriptions, NoError> {\n"),
+    ])
     # 10c. Чужой / не назначенный чат не открывается.
     edit(sub / "TelegramUI/Sources/NavigateToChatController.swift", [
         ("public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParams) {\n",
@@ -298,7 +415,7 @@ public func stringForMessageTimestampStatus(
          "    if RadiAssign.blockSend(peerId, accountPeerId: account.peerId) {  // RADI\n"
          "        return .single(messages.map { _ -> MessageId? in nil })\n    }\n")])
 
-    # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку.
+    # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку / на этап.
     edit(sub / "TelegramUI/Sources/ChatController.swift", [
         ("        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n",
          "        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n"

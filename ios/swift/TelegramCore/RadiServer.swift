@@ -60,8 +60,13 @@ public final class RadiServer {
             return
         }
         RadiServer.post("/api/msgr/config", [:], completion: { result in
-            if let ok = result["ok"] as? Bool, ok, let assign = result["assign"] as? [String: Any] {
-                RadiAssign.update(assign)
+            if let ok = result["ok"] as? Bool, ok {
+                if let perms = result["perms"] as? [String: Any] {
+                    RadiAssign.updatePerms(perms)
+                }
+                if let assign = result["assign"] as? [String: Any] {
+                    RadiAssign.update(assign)
+                }
             }
         })
     }
@@ -89,6 +94,11 @@ public final class RadiAssign {
     private static var others = Set<Int64>()
     private static var names: [String] = RadiAssign.defaultNames
     private static var chatFunnel: [Int64: Int] = [:]
+    private static var stagesAll: [Int: [String]] = [:]
+    private static var chatStage: [Int64: Int] = [:]
+    private static var perms: [String: Bool] = [:]
+    /// Номера «папок» этапов (не пересекаются с папками Telegram).
+    static let virtualFilterBase: Int32 = 1000
     private static var selected = 1
     private static var versionValue = 0
     private static let versionPromise = ValuePromise<Int>(0, ignoreRepeated: true)
@@ -127,6 +137,86 @@ public final class RadiAssign {
             RadiAssign.apply(dict)
         }
         RadiAssign.selected = max(1, min(RadiAssign.funnelCount, UserDefaults.standard.integer(forKey: "radi_funnel_selected")))
+        if let data = UserDefaults.standard.data(forKey: "radi_perms"), let object = try? JSONSerialization.jsonObject(with: data, options: []), let dict = object as? [String: Any] {
+            RadiAssign.perms = RadiAssign.parsePerms(dict)
+        }
+    }
+
+    private static func parsePerms(_ p: [String: Any]) -> [String: Bool] {
+        var out: [String: Bool] = [:]
+        for (key, value) in p {
+            if let b = value as? Bool {
+                out[key] = b
+            } else if let n = value as? NSNumber {
+                out[key] = n.boolValue
+            }
+        }
+        return out
+    }
+
+    /// Доступы менеджера из кабинета (переключатели «Смотреть сторис», «Архив», «Удалять чаты»…).
+    static func updatePerms(_ p: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: p, options: [.sortedKeys]) else {
+            return
+        }
+        if UserDefaults.standard.data(forKey: "radi_perms") == data {
+            return
+        }
+        UserDefaults.standard.set(data, forKey: "radi_perms")
+        RadiAssign.lock.lock()
+        RadiAssign.ensureLoaded()
+        RadiAssign.perms = RadiAssign.parsePerms(p)
+        RadiAssign.lock.unlock()
+        RadiAssign.bump()
+    }
+
+    /// Разрешено ли менеджеру (переключатель в кабинете). Вход руководителя по номеру: всё, кроме удаления чатов.
+    public static func allowed(_ key: String) -> Bool {
+        if !RadiServer.paired {
+            return key != "delete_chats"
+        }
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        return RadiAssign.perms[key] ?? false
+    }
+
+    /// Удаление чата целиком: true — нельзя (и показано «запрещено»).
+    public static func denyChatDelete() -> Bool {
+        if RadiAssign.allowed("delete_chats") {
+            return false
+        }
+        RadiGuard.denied()
+        return true
+    }
+
+    /// Вошёл менеджер (по логину / ключу сотрудника): воронки, этапы, закрепление.
+    public static func managerMode() -> Bool {
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        return RadiAssign.enabled
+    }
+
+    /// Контакты и поиск: клиент другого менеджера скрыт (если не разрешено в кабинете).
+    public static func hiddenOther(_ peerId: PeerId) -> Bool {
+        if !RadiServer.paired {
+            return false
+        }
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        if !RadiAssign.enabled || (RadiAssign.perms["others_contacts"] ?? false) {
+            return false
+        }
+        let k = RadiAssign.key(peerId)
+        return k != 0 && RadiAssign.others.contains(k) && !RadiAssign.mine.contains(k)
     }
 
     static func update(_ assign: [String: Any]) {
@@ -169,6 +259,27 @@ public final class RadiAssign {
             }
         }
         RadiAssign.chatFunnel = map
+        var stagesMap: [Int: [String]] = [:]
+        if let st = a["stages"] as? [String: Any] {
+            for (key, value) in st {
+                if let f = Int(key), let list = value as? [Any] {
+                    let clean = list.compactMap({ ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }).filter({ !$0.isEmpty })
+                    if !clean.isEmpty {
+                        stagesMap[f] = Array(clean.prefix(10))
+                    }
+                }
+            }
+        }
+        RadiAssign.stagesAll = stagesMap
+        var stageMap: [Int64: Int] = [:]
+        if let cs = a["chat_stages"] as? [String: Any] {
+            for (key, value) in cs {
+                if let peer = Int64(key), let idx = RadiAssign.number(value), idx >= 1, idx <= 10 {
+                    stageMap[peer] = Int(idx)
+                }
+            }
+        }
+        RadiAssign.chatStage = stageMap
     }
 
     // ---------- чаты ----------
@@ -337,11 +448,108 @@ public final class RadiAssign {
         } else {
             RadiAssign.chatFunnel[k] = idx
         }
+        RadiAssign.chatStage.removeValue(forKey: k)
         RadiAssign.lock.unlock()
         RadiAssign.bump()
         RadiServer.post("/api/msgr/funnel", ["peer": k, "funnel": idx], completion: { _ in
             RadiServer.sync()
         })
+    }
+}
+
+public extension RadiAssign {
+    // ---------- этапы (как папки Telegram) ----------
+
+    /// Заголовок списка чатов у менеджера: «Новые ▾» (нажатие — выбор воронки).
+    static func funnelTitle() -> String? {
+        if !RadiAssign.managerMode() {
+            return nil
+        }
+        let names = RadiAssign.funnelNames()
+        let idx = RadiAssign.selectedFunnel()
+        return names[max(0, min(names.count - 1, idx - 1))] + " ▾"
+    }
+
+    /// Этапы воронки (из кабинета, до 10).
+    static func stageNames(funnel: Int) -> [String] {
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        return RadiAssign.stagesAll[funnel] ?? ["Новый"]
+    }
+
+    static func stageOf(_ peerId: PeerId) -> Int {
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        return RadiAssign.chatStage[RadiAssign.key(peerId)] ?? 1
+    }
+
+    /// Переместить клиента на этап его воронки: сразу на телефоне и на сервере.
+    static func moveToStage(_ peerId: PeerId, _ stage: Int) {
+        let k = RadiAssign.key(peerId)
+        if k <= 0 || stage < 1 || stage > 10 {
+            return
+        }
+        RadiAssign.lock.lock()
+        RadiAssign.chatStage[k] = stage
+        RadiAssign.lock.unlock()
+        RadiAssign.bump()
+        RadiServer.post("/api/msgr/stage", ["peer": k, "stage": stage], completion: { _ in
+            RadiServer.sync()
+        })
+    }
+
+    /// У менеджера вместо папок Telegram — этапы выбранной воронки. nil — обычные папки (руководитель).
+    static func virtualFilters() -> [ChatListFilter]? {
+        RadiAssign.lock.lock()
+        RadiAssign.ensureLoaded()
+        if !RadiAssign.enabled {
+            RadiAssign.lock.unlock()
+            return nil
+        }
+        let funnel = RadiAssign.selected
+        let names = RadiAssign.stagesAll[funnel] ?? ["Новый"]
+        let funnelMap = RadiAssign.chatFunnel
+        let stageMap = RadiAssign.chatStage
+        let archive = RadiAssign.perms["archive"] ?? false
+        RadiAssign.lock.unlock()
+
+        let keys = Set(funnelMap.keys).union(stageMap.keys).filter({ $0 > 0 }).sorted()
+        var result: [ChatListFilter] = []
+        for (i, name) in names.enumerated() {
+            let stage = i + 1
+            var include: [PeerId] = []
+            var exclude: [PeerId] = []
+            for k in keys {
+                let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(k))
+                if (funnelMap[k] ?? 1) == funnel && (stageMap[k] ?? 1) == stage {
+                    include.append(peerId)
+                } else {
+                    exclude.append(peerId)
+                }
+            }
+            // Первый этап первой воронки — все остальные чаты; прочие этапы — только свои клиенты.
+            let isDefault = funnel == 1 && stage == 1
+            let data = ChatListFilterData(
+                isShared: false,
+                hasSharedLinks: false,
+                categories: isDefault ? .all : [],
+                excludeMuted: false,
+                excludeRead: false,
+                excludeArchived: archive,
+                includePeers: isDefault ? ChatListFilterIncludePeers() : ChatListFilterIncludePeers(peers: include, pinnedPeers: []),
+                excludePeers: isDefault ? exclude : [],
+                color: nil
+            )
+            let id = RadiAssign.virtualFilterBase + Int32(funnel * 20 + stage)
+            result.append(.filter(id: id, title: ChatFolderTitle(text: name, entities: [], enableAnimations: false), emoticon: nil, data: data))
+        }
+        return result
     }
 }
 

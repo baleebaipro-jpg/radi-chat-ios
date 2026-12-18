@@ -95,13 +95,23 @@ final class RadiChatButtons: UIView {
         }
         let names = RadiAssign.funnelNames()
         let current = RadiAssign.funnelOf(peerId)
-        let sheet = UIAlertController(title: "Переместить клиента в воронку", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: "Воронка и этап клиента", message: nil, preferredStyle: .actionSheet)
         for i in 0 ..< names.count {
             let idx = i + 1
             let name = names[i]
             sheet.addAction(UIAlertAction(title: "Воронка \(idx) · \(name)" + (current == idx ? "  ✓" : ""), style: .default, handler: { _ in
                 RadiAssign.moveToFunnel(peerId, idx)
                 RadiGuard.toast("➡️ Клиент в воронке: \(name)")
+            }))
+        }
+        let stage = RadiAssign.stageOf(peerId)
+        let stages = RadiAssign.stageNames(funnel: current)
+        for i in 0 ..< stages.count {
+            let idx = i + 1
+            let name = stages[i]
+            sheet.addAction(UIAlertAction(title: "Этап · \(name)" + (stage == idx ? "  ✓" : ""), style: .default, handler: { _ in
+                RadiAssign.moveToStage(peerId, idx)
+                RadiGuard.toast("➡️ Клиент на этапе: \(name)")
             }))
         }
         sheet.addAction(UIAlertAction(title: "Отмена", style: .cancel, handler: nil))

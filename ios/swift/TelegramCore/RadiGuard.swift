@@ -64,8 +64,23 @@ public final class RadiGuard {
         "stories.deleteStories"
     ]
 
+    /// Удаление чата целиком / выход из группы — разрешается переключателем «Удалять чаты целиком» в кабинете.
+    static let chatDeleteFunctions: Set<String> = [
+        "messages.deleteHistory",
+        "messages.deleteChat",
+        "messages.deleteChatUser",
+        "channels.deleteChannel",
+        "channels.leaveChannel"
+    ]
+
     static func isForbidden(_ name: String) -> Bool {
-        return RadiGuard.forbiddenFunctions.contains(name)
+        if !RadiGuard.forbiddenFunctions.contains(name) {
+            return false
+        }
+        if RadiGuard.chatDeleteFunctions.contains(name) && RadiAssign.allowed("delete_chats") {
+            return false
+        }
+        return true
     }
 
     /// Всегда true (не константа — чтобы компилятор не ругался на «недостижимый код» после запрета).

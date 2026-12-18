@@ -64,7 +64,7 @@ final class RadiChatButtons: UIView {
         view.tgId = client.id.id._internalGetInt64Value()
         view.phone = client.phone ?? ""
         view.title = [client.firstName, client.lastName].compactMap({ $0 }).joined(separator: " ")
-        let showFunnel = RadiAssign.hasFunnels()
+        let showFunnel = RadiAssign.hasFunnels() && RadiAssign.allowed("move_stage")
         view.funnelButton.isHidden = !showFunnel
         let size: CGFloat = 40.0
         let height = showFunnel ? size * 2.0 + 8.0 : size

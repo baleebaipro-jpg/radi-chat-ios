@@ -379,8 +379,8 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
         ("    interaction: ContactListNodeInteraction\n) -> [ContactListNodeEntry] {\n",
          "    interaction: ContactListNodeInteraction\n) -> [ContactListNodeEntry] {\n"
          "    let peers = peers.filter { item -> Bool in  // RADI\n"
-         "        if case let .peer(peer, _, _) = item {\n            return !RadiAssign.hiddenOther(peer.id)\n        }\n        return true\n    }\n"
-         "    let topPeers = topPeers.filter { !RadiAssign.hiddenOther($0.id) }\n"),
+         "        if case let .peer(peer, _, _) = item {\n            return !RadiAssign.hiddenContact(peer.id)\n        }\n        return true\n    }\n"
+         "    let topPeers = topPeers.filter { !RadiAssign.hiddenContact($0.id) }\n"),
     ])
     # 10k. Папка «Архив» — только если разрешено.
     edit(sub / "ChatListUI/Sources/Node/ChatListNodeEntries.swift", [
@@ -462,6 +462,12 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "                back()\n"
          "            }\n"
          "        }\n"),
+    ])
+
+    # 10o. Первая вкладка менеджера — первый этап воронки (вместо «Все»), свайп не уходит в общий список.
+    edit(sub / "ChatListUI/Sources/ChatListControllerNode.swift", [
+        ("                            title = HorizontalTabsComponent.Tab.Title(text: self.presentationData.strings.ChatList_Tabs_All, entities: [], enableAnimations: false)\n",
+         "                            title = HorizontalTabsComponent.Tab.Title(text: RadiAssign.mainTabTitle() ?? self.presentationData.strings.ChatList_Tabs_All, entities: [], enableAnimations: false)  // RADI\n"),
     ])
 
     # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку / на этап.

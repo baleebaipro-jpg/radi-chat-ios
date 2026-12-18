@@ -3,7 +3,7 @@
 // • Заголовок «Новые ▾»: нажатие — выбор воронки (3 воронки).
 // • Этапы воронки — вкладками, как папки Telegram (TelegramCore/RadiServer.swift → RadiAssign.virtualFilters).
 // • Долгое нажатие на чат: только «Закрепить» и этапы, куда перенести клиента.
-// • Поиск: клиенты других менеджеров скрыты (если не разрешено в кабинете).
+// • Контакты и поиск: по кабинету — только назначенные / никто / все (RadiAssign.hiddenContact).
 // • Свайп: без «Удалить» (и без «Архив»), если не разрешено в кабинете.
 
 import Foundation
@@ -84,6 +84,10 @@ final class RadiFunnelTitle: UIButton {
         guard let controller = self.controller, !controller.isSearchActive else {
             return
         }
+        if !RadiAssign.allowed("switch_funnel") {
+            RadiGuard.toast("🔒 Переключать воронку запрещено руководителем")
+            return
+        }
         let sheet = UIAlertController(title: "Воронка", message: nil, preferredStyle: .actionSheet)
         let names = RadiAssign.funnelNames()
         let current = RadiAssign.selectedFunnel()
@@ -122,7 +126,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                 result.append(item)
             }
         }
-        if peerId.namespace == Namespaces.Peer.CloudUser && RadiAssign.key(peerId) > 0 {
+        if peerId.namespace == Namespaces.Peer.CloudUser && RadiAssign.key(peerId) > 0 && RadiAssign.allowed("move_stage") {
             let funnel = RadiAssign.funnelOf(peerId)
             let current = RadiAssign.stageOf(peerId)
             let names = RadiAssign.stageNames(funnel: funnel)
@@ -155,11 +159,11 @@ func radiFilterSearchEntries(_ entries: [ChatListSearchEntry]) -> [ChatListSearc
     return entries.filter { entry -> Bool in
         switch entry {
         case let .localPeer(peer, _, _, _, _, _, _, _, _, _, _, _):
-            return !RadiAssign.hiddenOther(peer.id)
+            return !RadiAssign.hiddenContact(peer.id)
         case let .recentlySearchedPeer(peer, _, _, _, _, _, _, _, _, _):
-            return !RadiAssign.hiddenOther(peer.id)
+            return !RadiAssign.hiddenContact(peer.id)
         case let .globalPeer(found,_, _, _, _, _, _, _, _, _, _):
-            return !RadiAssign.hiddenOther(found.peer.id)
+            return !RadiAssign.hiddenContact(found.peer.id)
         case let .message(_, peer, _, _, _, _, _, _, _, _, _, _, _, _, _):
             return !RadiAssign.hiddenOther(peer.peerId)
         default:

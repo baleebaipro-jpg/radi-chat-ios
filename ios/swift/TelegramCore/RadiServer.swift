@@ -97,6 +97,10 @@ public final class RadiAssign {
     private static var stagesAll: [Int: [String]] = [:]
     private static var chatStage: [Int64: Int] = [:]
     private static var perms: [String: Bool] = [:]
+    /// Контакты и поиск у менеджера: mine — только назначенные ему, none — никто, all — все.
+    private static var contactsMode = "mine"
+    /// Доступы, которые разрешены, пока кабинет не сказал иначе.
+    private static let defaultOn: Set<String> = ["move_stage", "switch_funnel"]
     /// Номера «папок» этапов (не пересекаются с папками Telegram).
     static let virtualFilterBase: Int32 = 1000
     private static var selected = 1
@@ -180,7 +184,7 @@ public final class RadiAssign {
             RadiAssign.lock.unlock()
         }
         RadiAssign.ensureLoaded()
-        return RadiAssign.perms[key] ?? false
+        return RadiAssign.perms[key] ?? RadiAssign.defaultOn.contains(key)
     }
 
     /// Удаление чата целиком: true — нельзя (и показано «запрещено»).
@@ -212,11 +216,42 @@ public final class RadiAssign {
             RadiAssign.lock.unlock()
         }
         RadiAssign.ensureLoaded()
-        if !RadiAssign.enabled || (RadiAssign.perms["others_contacts"] ?? false) {
+        if !RadiAssign.enabled || RadiAssign.seeOthers != 0 {
             return false
         }
         let k = RadiAssign.key(peerId)
         return k != 0 && RadiAssign.others.contains(k) && !RadiAssign.mine.contains(k)
+    }
+
+    /// Контакты и поиск людей: кого менеджер не видит (кабинет → «Контакты и поиск»).
+    public static func hiddenContact(_ peerId: PeerId) -> Bool {
+        if !RadiServer.paired {
+            return false
+        }
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        if !RadiAssign.enabled {
+            return false
+        }
+        let k = RadiAssign.key(peerId)
+        if k == 0 {
+            return false
+        }
+        if k < 0 {
+            // Группы и каналы — как в списке чатов: чужие скрыты.
+            return RadiAssign.seeOthers == 0 && RadiAssign.others.contains(k) && !RadiAssign.mine.contains(k)
+        }
+        switch RadiAssign.contactsMode {
+        case "all":
+            return false
+        case "none":
+            return true
+        default:
+            return !RadiAssign.mine.contains(k)
+        }
     }
 
     static func update(_ assign: [String: Any]) {
@@ -242,6 +277,8 @@ public final class RadiAssign {
         RadiAssign.seeOthers = Int(RadiAssign.number(a["see_others"]) ?? 0)
         RadiAssign.mine = Set(((a["mine"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
         RadiAssign.others = Set(((a["others"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
+        let contacts = (a["contacts"] as? String) ?? "mine"
+        RadiAssign.contactsMode = ["mine", "none", "all"].contains(contacts) ? contacts : "mine"
         if let list = a["funnels"] as? [Any], list.count == RadiAssign.funnelCount {
             var updated: [String] = []
             for i in 0 ..< RadiAssign.funnelCount {
@@ -338,7 +375,8 @@ public final class RadiAssign {
             return false
         }
         if byFunnel {
-            return (RadiAssign.chatFunnel[k] ?? 1) == RadiAssign.selected
+            // Главная вкладка менеджера — первый этап выбранной воронки (остальные этапы — свои вкладки).
+            return (RadiAssign.chatFunnel[k] ?? 1) == RadiAssign.selected && (k < 0 || (RadiAssign.chatStage[k] ?? 1) == 1)
         }
         return true
     }
@@ -467,7 +505,15 @@ public extension RadiAssign {
         }
         let names = RadiAssign.funnelNames()
         let idx = RadiAssign.selectedFunnel()
-        return names[max(0, min(names.count - 1, idx - 1))] + " ▾"
+        return names[max(0, min(names.count - 1, idx - 1))] + (RadiAssign.allowed("switch_funnel") ? " ▾" : "")
+    }
+
+    /// Название первой вкладки у менеджера — первый этап выбранной воронки.
+    static func mainTabTitle() -> String? {
+        if !RadiAssign.managerMode() {
+            return nil
+        }
+        return RadiAssign.stageNames(funnel: RadiAssign.selectedFunnel()).first ?? "Новый"
     }
 
     /// Этапы воронки (из кабинета, до 10).
@@ -520,30 +566,29 @@ public extension RadiAssign {
         RadiAssign.lock.unlock()
 
         let keys = Set(funnelMap.keys).union(stageMap.keys).filter({ $0 > 0 }).sorted()
-        var result: [ChatListFilter] = []
+        // Первая вкладка — «все чаты» Telegram, но у менеджера это первый этап (visibleInList, byFunnel),
+        // с названием этапа (mainTabTitle). Так свайп не уходит в общий список.
+        var result: [ChatListFilter] = [.allChats]
         for (i, name) in names.enumerated() {
             let stage = i + 1
+            if stage == 1 {
+                continue
+            }
             var include: [PeerId] = []
-            var exclude: [PeerId] = []
             for k in keys {
-                let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(k))
                 if (funnelMap[k] ?? 1) == funnel && (stageMap[k] ?? 1) == stage {
-                    include.append(peerId)
-                } else {
-                    exclude.append(peerId)
+                    include.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(k)))
                 }
             }
-            // Первый этап первой воронки — все остальные чаты; прочие этапы — только свои клиенты.
-            let isDefault = funnel == 1 && stage == 1
             let data = ChatListFilterData(
                 isShared: false,
                 hasSharedLinks: false,
-                categories: isDefault ? .all : [],
+                categories: [],
                 excludeMuted: false,
                 excludeRead: false,
                 excludeArchived: archive,
-                includePeers: isDefault ? ChatListFilterIncludePeers() : ChatListFilterIncludePeers(peers: include, pinnedPeers: []),
-                excludePeers: isDefault ? exclude : [],
+                includePeers: ChatListFilterIncludePeers(peers: include, pinnedPeers: []),
+                excludePeers: [],
                 color: nil
             )
             let id = RadiAssign.virtualFilterBase + Int32(funnel * 20 + stage)

@@ -415,6 +415,55 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "    if RadiAssign.blockSend(peerId, accountPeerId: account.peerId) {  // RADI\n"
          "        return .single(messages.map { _ -> MessageId? in nil })\n    }\n")])
 
+    # 10m. Вкладка «Настройки» (профиль, «Добавить аккаунт») — только если разрешено.
+    edit(sub / "TelegramUI/Sources/TelegramRootController.swift", [
+        ("    private var storyUploadEventsDisposable: Disposable?\n",
+         "    private var storyUploadEventsDisposable: Disposable?\n"
+         "    private var radiShowCallsTab = false\n"
+         "    private let radiTabsDisposable = MetaDisposable()\n"),
+        ("        controllers.append(accountSettingsController)\n                \n"
+         "        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : (controllers.count - 2))\n",
+         "        if RadiAssign.allowed(\"settings\") {  // RADI\n"
+         "            controllers.append(accountSettingsController)\n"
+         "        }\n"
+         "        let radiChatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0\n"
+         "        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil && controllers.last === accountSettingsController ? (controllers.count - 1) : radiChatsIndex)\n"),
+        ("        self.rootTabController = tabBarController\n        self.pushViewController(tabBarController, animated: false)\n",
+         "        self.rootTabController = tabBarController\n        self.pushViewController(tabBarController, animated: false)\n"
+         "        self.radiShowCallsTab = showCallsTab\n"
+         "        self.radiTabsDisposable.set((RadiAssign.versionSignal() |> deliverOnMainQueue).startStrict(next: { [weak self] _ in\n"
+         "            guard let self, let tabs = self.rootTabController, let settings = self.accountSettingsController else {\n"
+         "                return\n"
+         "            }\n"
+         "            if tabs.controllers.contains(where: { $0 === settings }) != RadiAssign.allowed(\"settings\") {\n"
+         "                self.updateRootControllers(showCallsTab: self.radiShowCallsTab)\n"
+         "            }\n"
+         "        }))\n"),
+        ("        controllers.append(self.accountSettingsController!)\n        \n"
+         "        rootTabController.setControllers(controllers, selectedIndex: nil)\n",
+         "        self.radiShowCallsTab = showCallsTab\n"
+         "        var radiSelect: Int?\n"
+         "        if RadiAssign.allowed(\"settings\") {  // RADI\n"
+         "            controllers.append(self.accountSettingsController!)\n"
+         "        } else if rootTabController.selectedIndex < rootTabController.controllers.count && rootTabController.controllers[rootTabController.selectedIndex] === self.accountSettingsController {\n"
+         "            radiSelect = controllers.firstIndex(where: { $0 === self.chatListController })\n"
+         "        }\n"
+         "        \n"
+         "        rootTabController.setControllers(controllers, selectedIndex: radiSelect)\n"),
+    ])
+
+    # 10n. Экран входа при «Добавить аккаунт»: кнопка «Отмена» поверх экрана RADI (иначе назад не выйти).
+    edit(sub / "AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift", [
+        ("        }, hasOtherAccounts: self.otherAccountPhoneNumbers.0 != nil)\n",
+         "        }, hasOtherAccounts: self.otherAccountPhoneNumbers.0 != nil)\n"
+         "        if !self.otherAccountPhoneNumbers.1.isEmpty {  // RADI\n"
+         "            let back = self.back\n"
+         "            self.controllerNode.radiLogin.onCancel = {\n"
+         "                back()\n"
+         "            }\n"
+         "        }\n"),
+    ])
+
     # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку / на этап.
     edit(sub / "TelegramUI/Sources/ChatController.swift", [
         ("        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n",

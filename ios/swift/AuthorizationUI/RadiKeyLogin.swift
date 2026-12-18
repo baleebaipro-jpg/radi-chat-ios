@@ -35,6 +35,14 @@ final class RadiKeyLogin: NSObject {
     private var attempt = 0
     private var steps: [String] = []
     private let passwordDisposable = MetaDisposable()
+    private var cancelButton: UIButton?
+
+    /// «Отмена» — только при «Добавить аккаунт» (есть куда вернуться).
+    var onCancel: (() -> Void)? {
+        didSet {
+            self.cancelButton?.isHidden = self.onCancel == nil
+        }
+    }
 
     var isShown: Bool {
         return self.overlay != nil
@@ -97,6 +105,20 @@ final class RadiKeyLogin: NSObject {
         stack.addArrangedSubview(spinner)
         self.spinner = spinner
 
+        let cancel = UIButton(type: .system)
+        cancel.setTitle("Отмена", for: .normal)
+        cancel.titleLabel?.font = UIFont.systemFont(ofSize: 17.0)
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+        cancel.isHidden = self.onCancel == nil
+        cancel.addTarget(self, action: #selector(self.cancelTapped), for: .touchUpInside)
+        overlay.addSubview(cancel)
+        NSLayoutConstraint.activate([
+            cancel.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 6.0),
+            cancel.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 16.0),
+            cancel.heightAnchor.constraint(equalToConstant: 44.0)
+        ])
+        self.cancelButton = cancel
+
         root.addSubview(overlay)
         self.overlay = overlay
     }
@@ -153,6 +175,10 @@ final class RadiKeyLogin: NSObject {
     }
 
     // MARK: - кнопки
+
+    @objc private func cancelTapped() {
+        self.onCancel?()
+    }
 
     @objc private func loginTapped() {
         let alert = UIAlertController(title: "👤 Вход менеджера", message: "Логин и пароль дал руководитель.\nLogin va parolni rahbar berdi.", preferredStyle: .alert)

@@ -683,3 +683,104 @@ public final class RadiArchive {
         return RadiArchive.loadKeys().contains(k)
     }
 }
+
+// ---------- главный аккаунт (вход по номеру) ----------
+
+/// Главный аккаунт — вошёл по номеру (без токена менеджера): все чаты и контакты, «Настройки → RADI Chat»,
+/// ручное назначение чатов менеджерам. Пропуск в кабинет (только раздел RADI Chat) выдаёт сервер по коду руководителя.
+public final class RadiOwner {
+    public struct Manager {
+        public let uid: Int64
+        public let name: String
+    }
+
+    public static var isOwner: Bool {
+        return !RadiServer.paired
+    }
+
+    public static var token: String {
+        return UserDefaults.standard.string(forKey: "radi_owner_token") ?? ""
+    }
+
+    public static func setToken(_ value: String?) {
+        if let value = value, !value.isEmpty {
+            UserDefaults.standard.set(value, forKey: "radi_owner_token")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "radi_owner_token")
+        }
+    }
+
+    /// Код руководителя → пропуск. completion(nil) — готово, иначе текст ошибки.
+    public static func login(code: String, completion: @escaping (String?) -> Void) {
+        RadiServer.post("/api/msgr/gate", ["code": code], completion: { result in
+            if (result["ok"] as? Bool) == true, let token = result["owner_token"] as? String, !token.isEmpty {
+                RadiOwner.setToken(token)
+                completion(nil)
+            } else if (result["ok"] as? Bool) == true {
+                completion("Сначала задайте код входа по номеру: кабинет → RADI Chat → «🔒 Код входа по номеру».")
+            } else {
+                completion((result["error"] as? String) ?? "Нет связи с сервером")
+            }
+        })
+    }
+
+    /// Менеджеры (у кого есть логин или телефон) и кто сейчас ведёт чат peer. needLogin — пропуск истёк.
+    public static func managers(peer: Int64, completion: @escaping (_ list: [Manager]?, _ current: Int64?, _ needLogin: Bool) -> Void) {
+        RadiServer.post("/api/msgr/admin", ["appToken": RadiOwner.token, "peer": peer], completion: { result in
+            let status = result["_status"] as? Int ?? 0
+            if status == 401 || status == 403 {
+                RadiOwner.setToken(nil)
+                completion(nil, nil, true)
+                return
+            }
+            guard (result["ok"] as? Bool) == true, let staff = result["staff"] as? [[String: Any]] else {
+                completion(nil, nil, false)
+                return
+            }
+            var withLogin = Set<Int64>()
+            for item in (result["logins"] as? [[String: Any]]) ?? [] {
+                if let uid = RadiOwner.int64(item["staff_uid"]) {
+                    withLogin.insert(uid)
+                }
+            }
+            var all: [Manager] = []
+            var managers: [Manager] = []
+            for item in staff {
+                guard let uid = RadiOwner.int64(item["uid"]) else {
+                    continue
+                }
+                let manager = Manager(uid: uid, name: (item["name"] as? String) ?? "\(uid)")
+                all.append(manager)
+                if withLogin.contains(uid) || (RadiOwner.int64(item["funnels"]) ?? 0) > 0 {
+                    managers.append(manager)
+                }
+            }
+            completion(managers.isEmpty ? all : managers, RadiOwner.int64(result["peer_owner"]), false)
+        })
+    }
+
+    /// Назначить чат менеджеру (staffUid = 0 — снова свободный).
+    public static func assign(peer: Int64, staffUid: Int64, completion: @escaping (_ error: String?, _ needLogin: Bool) -> Void) {
+        RadiServer.post("/api/msgr/admin", ["appToken": RadiOwner.token, "action": "assign", "peer": peer, "staff_uid": staffUid], completion: { result in
+            let status = result["_status"] as? Int ?? 0
+            if status == 401 || status == 403 {
+                RadiOwner.setToken(nil)
+                completion(nil, true)
+            } else if (result["ok"] as? Bool) == true {
+                completion(nil, false)
+            } else {
+                completion((result["error"] as? String) ?? "Нет связи с сервером", false)
+            }
+        })
+    }
+
+    private static func int64(_ value: Any?) -> Int64? {
+        if let n = value as? NSNumber {
+            return n.int64Value
+        }
+        if let s = value as? String {
+            return Int64(s)
+        }
+        return nil
+    }
+}

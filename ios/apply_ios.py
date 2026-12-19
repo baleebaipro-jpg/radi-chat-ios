@@ -130,7 +130,8 @@ def main():
                       ("AuthorizationUI/RadiKeyLogin.swift", "AuthorizationUI/Sources/RadiKeyLogin.swift"),
                       ("TelegramCore/RadiServer.swift", "TelegramCore/Sources/RadiServer.swift"),
                       ("TelegramUI/RadiChatButtons.swift", "TelegramUI/Sources/RadiChatButtons.swift"),
-                      ("ChatListUI/RadiChatList.swift", "ChatListUI/Sources/RadiChatList.swift")):
+                      ("ChatListUI/RadiChatList.swift", "ChatListUI/Sources/RadiChatList.swift"),
+                      ("ChatListUI/RadiOwnerUI.swift", "ChatListUI/Sources/RadiOwnerUI.swift")):
         shutil.copyfile(HERE / "swift" / rel, sub / dest)
 
     # 6a. Запрещённые запросы не уходят на сервер Telegram (удаление, выход, смена номера, профиль…).
@@ -470,6 +471,17 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "                            title = HorizontalTabsComponent.Tab.Title(text: RadiAssign.mainTabTitle() ?? self.presentationData.strings.ChatList_Tabs_All, entities: [], enableAnimations: false)  // RADI\n"),
     ])
 
+    # 10p. Главный аккаунт (вход по номеру): «Настройки → RADI Chat» — раздел RADI Chat кабинета (RadiOwnerUI.swift).
+    edit(sub / "TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift", [
+        ("import WalletContext\n", "import WalletContext\nimport ChatListUI\n"),
+        ("        interaction.openSettings(.chatFolders)\n    }))\n",
+         "        interaction.openSettings(.chatFolders)\n    }))\n"
+         "    if RadiOwner.isOwner {  // RADI: главный аккаунт — менеджеры, доступы, логины, этапы, робот\n"
+         "        items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 99, text: \"RADI Chat — настройки\", icon: PresentationResourcesSettings.devices, action: {\n"
+         "            radiOpenOwnerSettings()\n"
+         "        }))\n"
+         "    }\n"),
+    ])
     # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку / на этап.
     edit(sub / "TelegramUI/Sources/ChatController.swift", [
         ("        self.suspendNavigationBarLayout = true\n        super.containerLayoutUpdated(layout, transition: transition)\n",

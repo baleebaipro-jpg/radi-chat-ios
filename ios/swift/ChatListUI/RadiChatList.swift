@@ -4,6 +4,7 @@
 // • Этапы воронки — вкладками, как папки Telegram (TelegramCore/RadiServer.swift → RadiAssign.virtualFilters).
 // • Долгое нажатие на чат: только «Закрепить» и этапы, куда перенести клиента.
 // • Контакты и поиск: по кабинету — только назначенные / никто / все (RadiAssign.hiddenContact).
+// • Главный аккаунт (вход по номеру): долгое нажатие — ещё «👤 Назначить менеджеру» (RadiOwnerUI.swift).
 // • Свайп: без «Удалить» (и без «Архив»), если не разрешено в кабинете.
 
 import Foundation
@@ -114,6 +115,24 @@ final class RadiFunnelTitle: UIButton {
 func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoInfo: ChatListNodeEntryPromoInfo?, source: ChatContextMenuSource, chatListController: ChatListControllerImpl?, joined: Bool) -> Signal<[ContextMenuItem], NoError> {
     let original = radiOrigChatContextMenuItems(context: context, peerId: peerId, promoInfo: promoInfo, source: source, chatListController: chatListController, joined: joined)
     if !RadiAssign.managerMode() {
+        // Главный аккаунт (вход по номеру): всё как в Telegram + «👤 Назначить менеджеру» (личные чаты и группы).
+        let key = RadiAssign.key(peerId)
+        if RadiOwner.isOwner && key != 0 && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudGroup || peerId.namespace == Namespaces.Peer.CloudChannel) {
+            return original
+            |> map { items -> [ContextMenuItem] in
+                var result: [ContextMenuItem] = [.action(ContextMenuActionItem(text: "👤 Назначить менеджеру", icon: { _ in
+                    return nil
+                }, action: { _, f in
+                    f(.default)
+                    radiOwnerAssign(peerKey: key)
+                }))]
+                if !items.isEmpty {
+                    result.append(.separator)
+                }
+                result.append(contentsOf: items)
+                return result
+            }
+        }
         return original
     }
     let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings

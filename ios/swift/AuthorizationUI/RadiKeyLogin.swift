@@ -241,6 +241,7 @@ final class RadiKeyLogin: NSObject {
                 self.setBusy(false)
                 if (result["ok"] as? Bool) == true {
                     UserDefaults.standard.set(true, forKey: "radi_perm_save_restricted")
+                    RadiOwner.setToken(result["owner_token"] as? String)  // пропуск в «Настройки → RADI Chat»
                     self.hideOverlay()
                 } else {
                     self.alert("Код не подошёл", (result["error"] as? String) ?? "Неверный код")

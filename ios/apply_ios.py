@@ -416,7 +416,8 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "    if RadiAssign.blockSend(peerId, accountPeerId: account.peerId) {  // RADI\n"
          "        return .single(messages.map { _ -> MessageId? in nil })\n    }\n")])
 
-    # 10m. Вкладка «Настройки» (профиль, «Добавить аккаунт») — только если разрешено.
+    # 10m. Вкладка «Настройки» (профиль, «Добавить аккаунт») — только если разрешено; «Звонки» — всегда;
+    #      при трёх вкладках «Чаты» посередине.
     edit(sub / "TelegramUI/Sources/TelegramRootController.swift", [
         ("    private var storyUploadEventsDisposable: Disposable?\n",
          "    private var storyUploadEventsDisposable: Disposable?\n"
@@ -427,6 +428,7 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "        if RadiAssign.allowed(\"settings\") {  // RADI\n"
          "            controllers.append(accountSettingsController)\n"
          "        }\n"
+         "        radiChatsInMiddle(&controllers, chatListController)\n"
          "        let radiChatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0\n"
          "        tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil && controllers.last === accountSettingsController ? (controllers.count - 1) : radiChatsIndex)\n"),
         ("        self.rootTabController = tabBarController\n        self.pushViewController(tabBarController, animated: false)\n",
@@ -443,15 +445,29 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
         ("        controllers.append(self.accountSettingsController!)\n        \n"
          "        rootTabController.setControllers(controllers, selectedIndex: nil)\n",
          "        self.radiShowCallsTab = showCallsTab\n"
-         "        var radiSelect: Int?\n"
+         "        var radiCurrent: ViewController? = rootTabController.selectedIndex < rootTabController.controllers.count ? rootTabController.controllers[rootTabController.selectedIndex] : nil\n"
          "        if RadiAssign.allowed(\"settings\") {  // RADI\n"
          "            controllers.append(self.accountSettingsController!)\n"
-         "        } else if rootTabController.selectedIndex < rootTabController.controllers.count && rootTabController.controllers[rootTabController.selectedIndex] === self.accountSettingsController {\n"
-         "            radiSelect = controllers.firstIndex(where: { $0 === self.chatListController })\n"
+         "        } else if radiCurrent === self.accountSettingsController {\n"
+         "            radiCurrent = self.chatListController\n"
          "        }\n"
-         "        \n"
+         "        radiChatsInMiddle(&controllers, self.chatListController!)\n"
+         "        let radiSelect = controllers.firstIndex(where: { $0 === radiCurrent })\n"
          "        rootTabController.setControllers(controllers, selectedIndex: radiSelect)\n"),
+        ("public final class TelegramRootController: NavigationController, TelegramRootControllerInterface {\n",
+         "/// RADI: три вкладки — «Чаты» посередине (Контакты · Чаты · Звонки / Настройки).\n"
+         "private func radiChatsInMiddle(_ controllers: inout [ViewController], _ chats: ViewController) {\n"
+         "    if controllers.count == 3, let index = controllers.firstIndex(where: { $0 === chats }), index != 1 {\n"
+         "        let item = controllers.remove(at: index)\n"
+         "        controllers.insert(item, at: 1)\n"
+         "    }\n"
+         "}\n\n"
+         "public final class TelegramRootController: NavigationController, TelegramRootControllerInterface {\n"),
     ])
+
+    edit(sub / "TelegramUI/Sources/TelegramRootController.swift", [
+        ("        if showCallsTab {\n", "        if RadiAssign.showCallsTab() {  // RADI: «Звонки» всегда\n"),
+    ], count=2)
 
     # 10n. Экран входа при «Добавить аккаунт»: кнопка «Отмена» поверх экрана RADI (иначе назад не выйти).
     edit(sub / "AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift", [
@@ -481,6 +497,41 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "            radiOpenOwnerSettings()\n"
          "        }))\n"
          "    }\n"),
+    ])
+    # 10q. Менеджер не удаляет сообщения и чаты: «Удалить» нет в долгом нажатии, в выборе сообщений и в «Изменить».
+    edit(sub / "TelegramUI/Sources/ChatInterfaceStateContextMenus.swift", [
+        ("            if let autoremoveDeadline = autoremoveDeadline, !isEditing, !isSending {\n",
+         "            if RadiAssign.hideMessageDelete() && !isSending {  // RADI: менеджер не удаляет\n"
+         "            } else if let autoremoveDeadline = autoremoveDeadline, !isEditing, !isSending {\n"),
+    ])
+    edit(sub / "TelegramUI/Components/Chat/ChatMessageSelectionInputPanelNode/Sources/ChatMessageSelectionInputPanelNode.swift", [
+        ("        var width = width\n        if additionalSideInsets.right > 0.0 {\n",
+         "        if RadiAssign.hideMessageDelete() {  // RADI: менеджер не удаляет\n"
+         "            self.deleteButton.isEnabled = false\n"
+         "            self.deleteButton.isHidden = true\n"
+         "        }\n"
+         "        var width = width\n        if additionalSideInsets.right > 0.0 {\n"),
+    ])
+    edit(sub / "ChatListUI/Sources/ChatListController.swift", [
+        ("rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete)",
+         "rightAction: (RadiAssign.allowed(\"delete_chats\") ? ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete) : nil)"),
+    ], count=3)
+    # 10r. Звонки менеджера — только своим клиентам; в списке звонков — только свои.
+    edit(sub / "TelegramCallsUI/Sources/PresentationCallManager.swift", [
+        ("    public func requestCall(context: AccountContext, peerId: PeerId, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {\n",
+         "    public func requestCall(context: AccountContext, peerId: PeerId, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {\n"
+         "        if RadiAssign.hiddenCall(peerId) {  // RADI\n"
+         "            RadiGuard.toast(\"📞 Звонить можно только своим клиентам\")\n"
+         "            return .requested\n"
+         "        }\n"),
+    ])
+    edit(sub / "CallListUI/Sources/CallListNodeEntries.swift", [
+        ("            case let .message(topMessage, messages):\n                result.append(.messageEntry(",
+         "            case let .message(topMessage, messages):\n"
+         "                if RadiAssign.hiddenCall(topMessage.id.peerId) {  // RADI: только свои клиенты\n"
+         "                    continue\n"
+         "                }\n"
+         "                result.append(.messageEntry("),
     ])
     # 11. В чате с клиентом: 💎 карточка RADI ERP и 🗂 перемещение в воронку / на этап.
     edit(sub / "TelegramUI/Sources/ChatController.swift", [

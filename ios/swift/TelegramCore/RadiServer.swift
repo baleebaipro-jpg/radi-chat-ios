@@ -254,6 +254,33 @@ public final class RadiAssign {
         }
     }
 
+    /// Звонки менеджера: только своим клиентам; в списке звонков — только свои.
+    public static func hiddenCall(_ peerId: PeerId) -> Bool {
+        if !RadiServer.paired {
+            return false
+        }
+        RadiAssign.lock.lock()
+        defer {
+            RadiAssign.lock.unlock()
+        }
+        RadiAssign.ensureLoaded()
+        if !RadiAssign.enabled {
+            return false
+        }
+        let k = RadiAssign.key(peerId)
+        return k > 0 && !RadiAssign.mine.contains(k)
+    }
+
+    /// Менеджер (вошёл по логину / ключу) не удаляет сообщения — кнопки «Удалить» скрыты.
+    public static func hideMessageDelete() -> Bool {
+        return RadiServer.paired
+    }
+
+    /// Вкладка «Звонки» — всегда (менеджер не может включить её сам: «Настройки» у него скрыты).
+    public static func showCallsTab() -> Bool {
+        return true
+    }
+
     static func update(_ assign: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: assign, options: [.sortedKeys]) else {
             return

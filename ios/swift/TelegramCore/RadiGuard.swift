@@ -12,6 +12,9 @@ import TelegramApi
 import MtProtoKit
 
 public final class RadiGuard {
+    /// Копии экрана (PortalView) в анимации отправки: экран защищён от скриншотов, копия выходит чёрной — мигание.
+    /// Не константа — чтобы компилятор не считал код «недостижимым».
+    public static var portals = false
     /// Показ сообщения «запрещено» (ставит приложение, TelegramUI/RadiToast.swift).
     public static var onDenied: (() -> Void)?
     /// Показ любого короткого сообщения (закрепление чатов, воронки).

@@ -530,6 +530,11 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
         ("            if let preferencesView = combinedView.views[filtersKey] as? PreferencesView, let filtersState = preferencesView.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self), !filtersState.filters.isEmpty {\n",
          "            if RadiAssign.managerMode() || ((combinedView.views[filtersKey] as? PreferencesView)?.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self)?.filters.isEmpty == false) {  // RADI\n"),
     ])
+    # 10u. Отправка сообщения: без копии экрана в анимации (на защищённом экране она чёрная — экран мигал).
+    edit(sub / "TelegramUI/Sources/ChatMessageTransitionNode.swift", [
+        ("            if let portalTargetView = PortalView(matchPosition: true) {\n",
+         "            if RadiGuard.portals, let portalTargetView = PortalView(matchPosition: true) {  // RADI\n"),
+    ])
     # 10r. Звонки менеджера — только своим клиентам; в списке звонков — только свои.
     edit(sub / "TelegramCallsUI/Sources/PresentationCallManager.swift", [
         ("    public func requestCall(context: AccountContext, peerId: PeerId, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {\n",

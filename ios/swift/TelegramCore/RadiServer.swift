@@ -120,6 +120,26 @@ public final class RadiAssign {
         RadiAssign.versionPromise.set(value)
     }
 
+    /// Вход руководителя по номеру (код руководителя): телефон больше не менеджерский —
+    /// стираем вход менеджера, его воронки и доступы (иначе всё как у менеджера).
+    public static func forgetManager() {
+        let defaults = UserDefaults.standard
+        for key in ["radi_token", "radi_funnel", "radi_staff_name", "radi_employee", "radi_number_id", "radi_assign", "radi_perms", "radi_funnel_selected"] {
+            defaults.removeObject(forKey: key)
+        }
+        RadiAssign.lock.lock()
+        RadiAssign.loaded = true
+        RadiAssign.enabled = false
+        RadiAssign.mine = Set()
+        RadiAssign.others = Set()
+        RadiAssign.chatFunnel = [:]
+        RadiAssign.chatStage = [:]
+        RadiAssign.perms = [:]
+        RadiAssign.selected = 1
+        RadiAssign.lock.unlock()
+        RadiAssign.bump()
+    }
+
     private static func number(_ value: Any?) -> Int64? {
         if let n = value as? NSNumber {
             return n.int64Value

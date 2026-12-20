@@ -195,7 +195,7 @@ func radiFilterSearchEntries(_ entries: [ChatListSearchEntry]) -> [ChatListSearc
 
 func radiFilterRevealOptions(_ options: [ItemListRevealOption], deleteKey: Int32, archiveKey: Int32) -> [ItemListRevealOption] {
     let canDelete = RadiAssign.allowed("delete_chats")
-    let canArchive = RadiAssign.allowed("archive")
+    let canArchive = RadiAssign.allowed("archive_chats")
     if canDelete && canArchive {
         return options
     }

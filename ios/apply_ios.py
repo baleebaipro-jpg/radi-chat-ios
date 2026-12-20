@@ -516,6 +516,20 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
         ("rightAction: ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete)",
          "rightAction: (RadiAssign.allowed(\"delete_chats\") ? ToolbarAction(title: presentationData.strings.Common_Delete, isEnabled: options.delete) : nil)"),
     ], count=3)
+    # 10s. Архивировать чаты — только если разрешено («🗄 Убирать чаты в архив» в кабинете).
+    edit(clc, [
+        ("middleAction: displayArchive ? ToolbarAction(",
+         "middleAction: (displayArchive && RadiAssign.allowed(\"archive_chats\")) ? ToolbarAction("),
+        ("    func archiveChats(peerIds: [PeerId]) {\n",
+         "    func archiveChats(peerIds: [PeerId]) {\n        if !RadiAssign.allowed(\"archive_chats\") {  // RADI\n"
+         "            RadiGuard.toast(\"🗄 Убирать чаты в архив нельзя\\nArxivga olib bo'lmaydi\")\n            return\n        }\n"),
+    ])
+    # 10t. Этапы менеджера — не настоящие папки Telegram, поэтому список чатов догружаем в фоне до конца
+    # (как Telegram делает при папках), иначе вкладка этапа долго висит на загрузке.
+    edit(sub / "TelegramCore/Sources/State/ManagedChatListHoles.swift", [
+        ("            if let preferencesView = combinedView.views[filtersKey] as? PreferencesView, let filtersState = preferencesView.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self), !filtersState.filters.isEmpty {\n",
+         "            if RadiAssign.managerMode() || ((combinedView.views[filtersKey] as? PreferencesView)?.values[PreferencesKeys.chatListFilters]?.get(ChatListFiltersState.self)?.filters.isEmpty == false) {  // RADI\n"),
+    ])
     # 10r. Звонки менеджера — только своим клиентам; в списке звонков — только свои.
     edit(sub / "TelegramCallsUI/Sources/PresentationCallManager.swift", [
         ("    public func requestCall(context: AccountContext, peerId: PeerId, isVideo: Bool, endCurrentIfAny: Bool) -> RequestCallResult {\n",

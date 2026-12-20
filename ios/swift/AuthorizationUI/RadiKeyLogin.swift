@@ -240,6 +240,7 @@ final class RadiKeyLogin: NSObject {
                 }
                 self.setBusy(false)
                 if (result["ok"] as? Bool) == true {
+                    RadiAssign.forgetManager()  // RADI: телефон руководителя — все чаты, «Настройки»
                     UserDefaults.standard.set(true, forKey: "radi_perm_save_restricted")
                     RadiOwner.setToken(result["owner_token"] as? String)  // пропуск в «Настройки → RADI Chat»
                     self.hideOverlay()

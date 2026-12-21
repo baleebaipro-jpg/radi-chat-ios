@@ -494,7 +494,7 @@ func _internal_updateChatListFiltersInteractively(postbox: Postbox, _ f: @escapi
          "        interaction.openSettings(.chatFolders)\n    }))\n"
          "    if RadiOwner.isOwner {  // RADI: главный аккаунт — менеджеры, доступы, логины, этапы, робот\n"
          "        items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 99, text: \"RADI Chat — настройки\", icon: PresentationResourcesSettings.devices, action: {\n"
-         "            radiOpenOwnerSettings()\n"
+         "            radiOpenOwnerSettings(meTg: context.account.peerId.id._internalGetInt64Value(), mePhone: radiAccountPhone(data.peer))  // только этот номер\n"
          "        }))\n"
          "    }\n"),
     ])

@@ -57,9 +57,18 @@ private func radiEnsureOwnerToken(_ then: @escaping () -> Void) {
 
 // ---------- «Настройки → RADI Chat» ----------
 
-public func radiOpenOwnerSettings() {
+/// Телефон аккаунта (для «Подключить этот номер», если он ещё не рабочий).
+public func radiAccountPhone(_ peer: EnginePeer?) -> String {
+    if case let .user(user) = peer {
+        return user.phone ?? ""
+    }
+    return ""
+}
+
+/// meTg / mePhone — аккаунт, под которым вошли: в настройках только этот рабочий номер.
+public func radiOpenOwnerSettings(meTg: Int64 = 0, mePhone: String = "") {
     radiEnsureOwnerToken {
-        let controller = RadiOwnerWebController(token: RadiOwner.token)
+        let controller = RadiOwnerWebController(token: RadiOwner.token, meTg: meTg, mePhone: mePhone)
         let navigation = UINavigationController(rootViewController: controller)
         navigation.modalPresentationStyle = .fullScreen
         radiTopController()?.present(navigation, animated: true, completion: nil)
@@ -80,10 +89,14 @@ private final class RadiWeakMessageHandler: NSObject, WKScriptMessageHandler {
 
 final class RadiOwnerWebController: UIViewController {
     private let token: String
+    private let meTg: Int64
+    private let mePhone: String
     private var webView: WKWebView?
 
-    init(token: String) {
+    init(token: String, meTg: Int64, mePhone: String) {
         self.token = token
+        self.meTg = meTg
+        self.mePhone = mePhone.filter({ $0.isNumber })
         super.init(nibName: nil, bundle: nil)
         self.title = "RADI Chat"
     }
@@ -123,7 +136,7 @@ final class RadiOwnerWebController: UIViewController {
         webView.backgroundColor = self.view.backgroundColor
         self.view.addSubview(webView)
         self.webView = webView
-        if let url = URL(string: RadiServer.base + "/?app=radichat") {
+        if let url = URL(string: RadiServer.base + "/?app=radichat&me_tg=\(self.meTg)&me_phone=\(self.mePhone)") {
             webView.load(URLRequest(url: url))
         }
     }
@@ -140,7 +153,7 @@ final class RadiOwnerWebController: UIViewController {
     func relogin() {
         RadiOwner.setToken(nil)
         self.dismiss(animated: true, completion: {
-            radiOpenOwnerSettings()
+            radiOpenOwnerSettings(meTg: self.meTg, mePhone: self.mePhone)
         })
     }
 }

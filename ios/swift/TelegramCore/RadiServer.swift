@@ -92,6 +92,8 @@ public final class RadiAssign {
     private static var seeOthers = 0
     private static var mine = Set<Int64>()
     private static var others = Set<Int64>()
+    /// Чаты, которые руководитель скрыл в кабинете (номер → Чаты): не видны ни в списке, ни в контактах.
+    private static var hidden = Set<Int64>()
     private static var names: [String] = RadiAssign.defaultNames
     private static var chatFunnel: [Int64: Int] = [:]
     private static var stagesAll: [Int: [String]] = [:]
@@ -132,6 +134,7 @@ public final class RadiAssign {
         RadiAssign.enabled = false
         RadiAssign.mine = Set()
         RadiAssign.others = Set()
+        RadiAssign.hidden = Set()
         RadiAssign.chatFunnel = [:]
         RadiAssign.chatStage = [:]
         RadiAssign.perms = [:]
@@ -260,6 +263,9 @@ public final class RadiAssign {
         if k == 0 {
             return false
         }
+        if RadiAssign.hidden.contains(k) {
+            return true
+        }
         if k < 0 {
             // Группы и каналы — как в списке чатов: чужие скрыты.
             return RadiAssign.seeOthers == 0 && RadiAssign.others.contains(k) && !RadiAssign.mine.contains(k)
@@ -288,7 +294,7 @@ public final class RadiAssign {
             return false
         }
         let k = RadiAssign.key(peerId)
-        return k > 0 && !RadiAssign.mine.contains(k)
+        return k > 0 && (!RadiAssign.mine.contains(k) || RadiAssign.hidden.contains(k))
     }
 
     /// Менеджер (вошёл по логину / ключу) не удаляет сообщения — кнопки «Удалить» скрыты.
@@ -324,6 +330,7 @@ public final class RadiAssign {
         RadiAssign.seeOthers = Int(RadiAssign.number(a["see_others"]) ?? 0)
         RadiAssign.mine = Set(((a["mine"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
         RadiAssign.others = Set(((a["others"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
+        RadiAssign.hidden = Set(((a["hidden"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
         let contacts = (a["contacts"] as? String) ?? "mine"
         RadiAssign.contactsMode = ["mine", "none", "all"].contains(contacts) ? contacts : "mine"
         if let list = a["funnels"] as? [Any], list.count == RadiAssign.funnelCount {
@@ -398,6 +405,9 @@ public final class RadiAssign {
     }
 
     private static func baseVisible(_ k: Int64) -> Bool {
+        if RadiAssign.hidden.contains(k) {
+            return false
+        }
         if RadiAssign.mine.contains(k) {
             return true
         }

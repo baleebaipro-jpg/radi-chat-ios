@@ -94,6 +94,8 @@ public final class RadiAssign {
     private static var others = Set<Int64>()
     /// Чаты, которые руководитель скрыл в кабинете (номер → Чаты): не видны ни в списке, ни в контактах.
     private static var hidden = Set<Int64>()
+    /// «Новый менеджер»: видит все чаты номера сразу, и новые группы тоже (кроме скрытых и чужих номеров).
+    private static var allChats = false
     private static var names: [String] = RadiAssign.defaultNames
     private static var chatFunnel: [Int64: Int] = [:]
     private static var stagesAll: [Int: [String]] = [:]
@@ -135,6 +137,7 @@ public final class RadiAssign {
         RadiAssign.mine = Set()
         RadiAssign.others = Set()
         RadiAssign.hidden = Set()
+        RadiAssign.allChats = false
         RadiAssign.chatFunnel = [:]
         RadiAssign.chatStage = [:]
         RadiAssign.perms = [:]
@@ -267,6 +270,9 @@ public final class RadiAssign {
             return true
         }
         if k < 0 {
+            if RadiAssign.allChats {
+                return RadiAssign.others.contains(k)
+            }
             // Группы и каналы — как в списке чатов: чужие скрыты.
             return RadiAssign.seeOthers == 0 && RadiAssign.others.contains(k) && !RadiAssign.mine.contains(k)
         }
@@ -331,6 +337,7 @@ public final class RadiAssign {
         RadiAssign.mine = Set(((a["mine"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
         RadiAssign.others = Set(((a["others"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
         RadiAssign.hidden = Set(((a["hidden"] as? [Any]) ?? []).compactMap({ RadiAssign.number($0) }))
+        RadiAssign.allChats = (a["all_chats"] as? Bool) ?? false
         let contacts = (a["contacts"] as? String) ?? "mine"
         RadiAssign.contactsMode = ["mine", "none", "all"].contains(contacts) ? contacts : "mine"
         if let list = a["funnels"] as? [Any], list.count == RadiAssign.funnelCount {
@@ -408,6 +415,9 @@ public final class RadiAssign {
         if RadiAssign.hidden.contains(k) {
             return false
         }
+        if RadiAssign.allChats {
+            return !RadiAssign.others.contains(k)
+        }
         if RadiAssign.mine.contains(k) {
             return true
         }
@@ -443,7 +453,11 @@ public final class RadiAssign {
         if RadiAssign.visibleInList(peerId, peer: peer, accountPeerId: accountPeerId, byFunnel: false) {
             return true
         }
-        RadiGuard.toast("🔒 Этот чат назначен другому сотруднику\nBu chat boshqa xodimga biriktirilgan")
+        RadiAssign.lock.lock()
+        let k = RadiAssign.key(peerId)
+        let taken = RadiAssign.others.contains(k) && !RadiAssign.hidden.contains(k)
+        RadiAssign.lock.unlock()
+        RadiGuard.toast(taken ? "🔒 Этот чат ведёт другой сотрудник\nBu chatni boshqa xodim olib boradi" : "🔒 Этот чат вам ещё не назначен\nBu chat sizga hali biriktirilmagan")
         return false
     }
 
@@ -457,6 +471,10 @@ public final class RadiAssign {
             return false
         }
         let isOthers = RadiAssign.others.contains(k)
+        if RadiAssign.allChats && !isOthers && !RadiAssign.hidden.contains(k) {
+            RadiAssign.lock.unlock()
+            return false
+        }
         let canClaim = !isOthers && k > 0 && RadiAssign.mode == "first"
         if canClaim {
             RadiAssign.mine.insert(k)
